@@ -7,7 +7,6 @@
 
 static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
 static const char *const ROOTS[7] = {"D", "E", "F", "G", "A", "Bb", "C"};
-static const char *const DIATONIC[7] = {"m9", "m7b5", "M9", "m9", "m7", "M9", "9"};
 
 enum { PG_BREAK, PG_PAD, PG_SEQ, PG_FX, PG_GLO, PG_EQ };
 #define FX_ALL NT                            /* FX page target: break, pad or both */
@@ -48,6 +47,7 @@ void app_init(void)
     st.bpm = 0.0f; st.space = scene[0].space;      /* 0: scene 1 takes its break's own tempo */
     scene_enter(0, 1);
     tex_init();
+    waves_init();
 }
 
 void app_panic(void) { st.playing = 0; st.seq_on = 0; st.audition = -1; st.rec = 0; st.shot = -1; loop_slice = -1; for (int i = 0; i < NVOICES; i++) vo[i].on = 0; }
@@ -92,7 +92,7 @@ static void chord_name(char *t, int32_t deg, int32_t type)
     t[0] = 0;
     if (deg < 0) { cat(t, "-"); return; }
     cat(t, ROOTS[deg % 7]);
-    cat(t, type ? CHTYPE[type].name : DIATONIC[deg % 7]);
+    cat(t, CHTYPE[type].name);
 }
 
 static void say_chord(int32_t deg, int32_t type)
@@ -114,7 +114,7 @@ static void dj_knob(int32_t d, int i, const char *name)     /* steps of 5: the m
 
 static void fx_send(void);
 /* ---- SAVE: everything you set, kept over power-off ---- */
-#define SAVE_MAGIC 0x4D435631u               /* "MCV1": a new layout takes a new one */
+#define SAVE_MAGIC 0x4D435632u               /* "MCV2": a new layout takes a new one */
 static struct saved {
     uint32_t magic;
     scene_t scene[NALL];
@@ -166,7 +166,7 @@ static void state_load(void)                 /* nothing saved (or another layout
         for (int k = 0; k < NAM; k++) fx_am[i][k] = sv.fx_am[i][k];
         for (int k = 0; k < NEQ; k++) eq_v[i][k] = sv.eq[i][k];
     }
-    st.pad = sv.pad < NPADS ? sv.pad : 0; st.oct = sv.oct; st.vary = sv.vary;
+    st.pad = sv.pad < NPRE ? sv.pad : 0; st.oct = sv.oct; st.vary = sv.vary;
     st.brk_vol = sv.brk_vol; st.pad_vol = sv.pad_vol; st.color = sv.color; st.motion = sv.motion;
     uint32_t i = sv.scn < NALL && brk_size(sv.scn) ? sv.scn : 0u;
     st.scn = st.scn_next = (uint8_t)i;       /* entering the scene we are "in" keeps its own tempo and space */
@@ -284,9 +284,9 @@ static void input(void)
     int plays = ui.page == PG_BREAK || ui.page == PG_PAD || ui.page == PG_EQ || ui.page == PG_GLO;
     if (dp) {
         if (pad_mode) {       /* the pad sound */
-            st.pad = (uint8_t)((st.pad + NPADS + (dp > 0 ? 1u : NPADS - 1u)) % NPADS);
+            st.pad = (uint8_t)((st.pad + NPRE + (dp > 0 ? 1u : NPRE - 1u)) % NPRE);
             cur_chord = -1;                                  /* what is sounding moves to the new one */
-            app_say("PAD", PADS[st.pad].name);
+            app_say("PAD", PRE[st.pad].name);
         } else
             scene_step(dp);
     }
@@ -434,14 +434,15 @@ static void draw_pad_wave(void)              /* the pad sample, with the playhea
     const voice_t *v = 0;
     for (int i = 0; i < NVOICES; i++)
         if (vo[i].on && vo[i].gate && (!v || vo[i].inc < v->inc)) v = &vo[i];
-    uint32_t pad = v ? v->pad : st.pad;
-    const uint8_t *env = PADS[pad].env;
-    int32_t head = v ? (int32_t)(v->ad.pos * 224u / PADS[pad].len) : -100;
+    const preset_t *p = &PRE[st.pad];
+    uint32_t src = p->a < W_SOFT ? p->a : p->b;          /* the sampled side, if there is one */
+    const uint8_t *env = src < W_SOFT ? PADS[src].env : 0;
+    int32_t head = v && v->pad < W_SOFT ? (int32_t)(v->ad.pos * 224u / PADS[v->pad].len) : -100;
     for (int x = 0; x < 224; x++) {
-        int32_t h = 1 + env[x], d = x - head;
+        int32_t h = 1 + (env ? env[x] : 6), d = x - head;
         cv_rect(8 + x, 16 - h, 1, 2 * h, d >= -7 && d < 7 ? HI : SOFT);
     }
-    center(0, 30, 240, &FONT_XS, PADS[st.pad].name, SOFT);
+    center(0, 30, 240, &FONT_XS, PRE[st.pad].name, SOFT);
 }
 
 static void draw_bottom(void)
@@ -610,8 +611,8 @@ static void intro_step(void)
     if (!in.started) { in.started = 1; in.t0 = now; }
     uint32_t ms = now - in.t0;
     if (ms >= INTRO_MS || (ms > 300u && (plat_keys() || plat_buttons()))) { intro_end(); return; }
-    if (ms < INTRO_CUT) { st.pad = 3; st.audition = 7 | 4 << 8; }          /* our pads: GLASS, then AIR */
-    else if (ms < INTRO_CUT + 1400u) { st.pad = 2; st.audition = 5 | 4 << 8; }
+    if (ms < INTRO_CUT) { st.pad = PRE_GLASS; st.audition = 7 | 3 << 8; }          /* our pads: GLASS, then AIR */
+    else if (ms < INTRO_CUT + 1400u) { st.pad = PRE_AIR; st.audition = 5 | 3 << 8; }
     else st.audition = -1;
     if (now - ui.last_draw >= 33u) {
         ui.last_draw = now;

@@ -31,7 +31,7 @@ static int32_t ad_next(adpcm_t *a, const uint8_t *d)
 /* ---- state ---- */
 #include "userbrk.h"
 #define NALL (NBREAKS + USLOTS)              /* one scene per break: the built-in ones, then the user slots */
-enum { CH_SCALE, NCHTYPES = 14 };
+enum { CH_M7, NCHTYPES = 13 };        /* m7: where every scene starts */
 
 typedef struct {
     int8_t prog[NSTEPS];                     /* chord degree of each step, -1 empty */
@@ -129,33 +129,99 @@ static void scenes_init(void)
 {
     /* degrees in D minor: 0 = D, 1 = E, 2 = F, 3 = G, 4 = A, 5 = Bb, 6 = C */
     static const int8_t prog[5][NSTEPS] = {{0, 5, 3, 4}, {0, 2, 5, 6}, {3, 4, 0, 0}, {5, 6, 0, 4}, {0, 6, 5, 6}};
-    static const uint8_t type[5] = {CH_SCALE, 4 /* M9 */, 3 /* m9 */, 2 /* M7 */, CH_SCALE};
     static const uint8_t space[5] = {60, 75, 45, 85, 65};
     for (uint32_t i = 0; i < NALL; i++) {
         uint32_t k = i % 5u;
         for (int n = 0; n < NSTEPS; n++) {
             scene[i].prog[n] = prog[k][n];
-            scene[i].type[n] = k == 3u ? CH_SCALE : type[k];
+            scene[i].type[n] = CH_M7;
         }
-        scene[i].ltype = type[k];
+        scene[i].ltype = CH_M7;
         scene[i].space = space[k];
         scene[i].bpm = 0;
     }
 }
 
+/* ---- pad presets, each made from the five pad samples and two tiny waves computed at start-up: each side of a voice
+ * pair takes its own source, so a blend costs no extra voice ---- */
+enum { S_DREAM, S_CREAM, S_AIR, S_GLASS, S_CFVA, W_SOFT, W_CHOIR, NSRC };
+#define NWAVE (NSRC - W_SOFT)
+#define WLEN 512
+#define WBASE 28.77f                         /* the note a wave plays at, one step a sample */
+static int16_t waves[NWAVE][WLEN] PLAT_POOL;
+static void waves_init(void)
+{
+    static const float H[NWAVE][10] = {                      /* harmonics 1..10 */
+        {1.0f, 0.42f, 0.22f, 0.13f, 0.08f, 0.05f, 0.03f, 0.02f},
+        {0.7f, 0.5f, 0.6f, 0.12f, 0.08f, 0.1f, 0.3f, 0.28f, 0.1f},
+    };
+    for (int w = 0; w < NWAVE; w++) {
+        float peak = 0.001f;
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < WLEN; i++) {
+                float v = 0.0f;
+                for (int h = 0; h < 10; h++)
+                    v += H[w][h] * fm_sin_turns(FRAC((float)(i * (h + 1)) / (float)WLEN + 0.13f * (float)(h * h)));
+                if (!pass) { if (fm_fabsf(v) > peak) peak = fm_fabsf(v); }
+                else waves[w][i] = (int16_t)(v / peak * 17000.0f);
+            }
+    }
+}
+typedef struct {
+    const char *name;
+    uint8_t a, b;                            /* the source of each side */
+    int8_t up;                               /* semitones on top of the second side */
+    float wide, att, rel, tone, vib, trem, hz, gain;
+    float bal;                               /* loudness of the second side against the first (0: the same) */
+} preset_t;
+#define ATT 0.00009f
+#define REL 0.00006f
+static const preset_t PRE[] = {
+    /* name        a         b        up  wide  attack    release   tone   vib     trem  Hz    gain */
+    {"CLOUD",       S_AIR,    S_GLASS, 12, 1.2f, 0.00004f, 0.00003f, 1.4f,  0.0f,   0.0f, 0.0f, 1.01f, 0.83f},
+    {"MOSS",     S_CREAM,  W_SOFT,   0, 1.0f, ATT,      REL,      0.45f, 0.0f,   0.0f, 0.0f, 0.96f, 0.93f},
+    {"LAGOON",     S_DREAM,  S_CREAM,  0, 2.5f, 0.00006f, 0.00004f, 0.7f,  0.004f, 0.0f, 0.35f, 0.76f, 0.98f},
+    {"BREEZE",   W_CHOIR,  S_AIR,    0, 1.8f, 0.00007f, 0.00005f, 0.9f,  0.005f, 0.0f, 4.6f, 0.76f, 1.18f},
+    {"OCEAN",       S_CFVA,   S_DREAM,  0, 1.8f, 0.00002f, 0.00002f, 0.8f,  0.0f,   0.55f, 0.25f, 2.11f, 0.60f},
+    {"MIST",        S_DREAM,  S_AIR,    0, 3.0f, 0.000025f,0.000025f,0.25f, 0.003f, 0.0f, 0.3f, 1.00f, 1.62f},
+    {"DUNE",     W_SOFT,   W_SOFT,   0, 3.0f, 0.00005f, 0.00005f, 0.35f, 0.002f, 0.0f, 4.0f, 0.69f, 1.57f},
+    {"CASCADE",       W_SOFT,   S_GLASS,  0, 2.2f, 0.0006f,  0.00008f, 1.3f,  0.0f,   0.2f, 2.0f, 0.54f, 1.26f},
+    {"MOON",  S_CREAM,  S_GLASS, 12, 1.0f, 0.00005f, 0.00003f, 0.55f, 0.0f,   0.0f, 0.0f, 0.98f, 0.98f},
+    {"MEADOW",    S_AIR,    S_CFVA,   7, 1.3f, 0.00005f, 0.00004f, 1.0f,  0.0f,   0.0f, 0.0f, 0.92f, 1.23f},
+    {"SNOW",     S_GLASS,  S_AIR,  -12, 3.5f, 0.000018f,0.000018f,0.7f,  0.007f, 0.3f, 0.15f, 1.23f, 1.01f},
+    {"RIVER",    S_GLASS,  S_CREAM,  0, 2.4f, 0.00006f, 0.00004f, 0.8f,  0.004f, 0.0f, 0.4f, 0.69f, 0.98f},
+    {"RAIN",     S_CREAM,  S_CFVA,   0, 2.0f, ATT,      REL,      0.4f,  0.009f, 0.1f, 0.8f, 1.31f, 1.32f},
+    /* not in the list: the two the intro plays */
+    {"GLASS",      S_GLASS,  S_GLASS,  0, 1.0f, ATT,      REL,      1.0f,  0.0f,   0.0f, 0.0f, 1.0f},
+    {"AIR",        S_AIR,    S_AIR,    0, 1.0f, ATT,      REL,      1.0f,  0.0f,   0.0f, 0.0f, 1.0f},
+};
+#define NPRE 13u                             /* the ones PRESETS goes through */
+#define PRE_GLASS NPRE
+#define PRE_AIR (NPRE + 1u)
+static float lfo_pos, vib_mul = 1.0f;
+
 /* ---- pad voices ---- */
 typedef struct {
     uint8_t on, gate, pad;
     float env, inc, frac, a, b, l, r;
+    float att, rel, gain;
     adpcm_t ad;
 } voice_t;
 static voice_t vo[NVOICES];
 
 static float v_read(voice_t *v)
 {
+    if (v->pad >= W_SOFT) {                  /* a wave: the phase runs on in "frac" */
+        v->frac += v->inc * vib_mul;
+        if (v->frac >= (float)WLEN) v->frac -= (float)WLEN;
+        uint32_t i = (uint32_t)v->frac & (WLEN - 1u);
+        const int16_t *w = waves[v->pad - W_SOFT];
+        float a = (float)w[i], b = (float)w[(i + 1u) & (WLEN - 1u)];
+        return (a + (b - a) * (v->frac - (float)(uint32_t)v->frac)) / 32768.0f;
+    }
     uint32_t len = PADS[v->pad].len;
     const uint8_t *d = PADS[v->pad].d;
-    v->frac += v->inc;
+    v->frac += v->inc * vib_mul;
     while (v->frac >= 1.0f) {
         v->frac -= 1.0f;
         if (v->ad.pos >= len) { v->ad.pos = 0; v->ad.pred = 0; v->ad.idx = 0; }
@@ -165,12 +231,11 @@ static float v_read(voice_t *v)
     return v->a + (v->b - v->a) * v->frac;
 }
 
-/* D minor. The chord types: "SCALE" stacks the thirds of the key, the others are fixed shapes on the key's note */
+/* D minor. The chord types are fixed shapes on the key's note */
 static const int8_t SCALE[7] = {0, 2, 3, 5, 7, 8, 10};
 static int32_t scale_note(int32_t deg) { return 50 + 12 * (deg / 7) + SCALE[deg % 7]; }
 
 static const struct { const char *name; uint8_t n; int8_t iv[5]; } CHTYPE[NCHTYPES] = {
-    {"SCALE", 0, {0}},
     {"m7", 4, {0, 3, 7, 10}},      {"M7", 4, {0, 4, 7, 11}},
     {"m9", 5, {0, 3, 7, 10, 14}},  {"M9", 5, {0, 4, 7, 11, 14}},
     {"7", 4, {0, 4, 7, 10}},       {"9", 5, {0, 4, 7, 10, 14}},
@@ -184,14 +249,13 @@ static void chord_on(int32_t key)            /* degree | type << 8; < 0 = releas
 {
     for (int i = 0; i < NVOICES; i++) vo[i].gate = 0;
     if (key < 0) return;
-    int32_t deg = key & 255, type = (key >> 8) & 255, d7 = deg % 7;
-    int count = type ? CHTYPE[type].n : d7 == 1 || d7 == 4 ? 4 : 5;    /* no flat ninths on E and A */
-    for (int n = 0; n < count; n++) {
-        int32_t note = type ? scale_note(deg) + CHTYPE[type].iv[n]
-                            : scale_note(d7 + 2 * n) + (deg >= 7 ? 12 : 0) + (deg >= 14 ? 12 : 0);
+    int32_t deg = key & 255, type = (key >> 8) & 255;
+    for (int n = 0; n < CHTYPE[type].n; n++) {
+        int32_t note = scale_note(deg) + CHTYPE[type].iv[n];
         if (n == 0 && note < 57) note += 12;
-        uint32_t pad = st.pad;
-        while (note + 12 * st.oct > PADS[pad].base + 24) note -= 12;     /* too far up: thin, and dear to compute */
+        const preset_t *p = &PRE[st.pad];
+        float top = p->a < W_SOFT ? (float)PADS[p->a].base + 24.0f : 86.0f;
+        while ((float)(note + 12 * st.oct) > top) note -= 12;     /* too far up: thin, and dear to compute */
         for (int side = 0; side < 2; side++) {
             voice_t *v = 0;
             float low = 9.0f;
@@ -202,11 +266,19 @@ static void chord_on(int32_t key)            /* degree | type << 8; < 0 = releas
             if (!v) return;
             *v = (voice_t){0};
             v->on = v->gate = 1;
-            v->pad = (uint8_t)pad;
-            float det = (side ? 1.0f : -1.0f) * (0.02f + 0.0012f * st.motion);
-            v->inc = fm_exp2f(((float)(note + 12 * st.oct - PADS[pad].base) + det) / 12.0f);
-            v->l = side ? 0.25f : 1.0f;
-            v->r = side ? 1.0f : 0.25f;
+            v->pad = side ? p->b : p->a;
+            float det = (side ? 1.0f : -1.0f) * (0.02f + 0.0012f * st.motion) * p->wide;
+            float base = v->pad < W_SOFT ? (float)PADS[v->pad].base : WBASE;
+            int32_t at = note + 12 * st.oct + (side ? p->up : 0);
+            v->inc = fm_exp2f(((float)at - base + det) / 12.0f);
+            v->att = p->att;
+            v->rel = p->rel;
+            v->gain = p->gain;
+            /* two different sounds (or octaves) sit closer to the middle, or the pad leans to one side */
+            float near = p->a == p->b && !p->up ? 0.25f : 0.7f;
+            v->l = side ? near : 1.0f;
+            v->r = side ? 1.0f : near;
+            if (side && p->bal > 0.0f) v->gain *= p->bal;
         }
     }
 }
@@ -464,18 +536,22 @@ static void engine_frame(float *outl, float *outr)
     if (st.playing || st.slice >= 0) b = break_frame(spb);
     b *= (float)st.brk_vol * 0.009f;
 
+    const preset_t *p = &PRE[st.pad];
+    lfo_pos = FRAC(lfo_pos + p->hz / SR);
+    float lfo = fm_sin_turns(lfo_pos);
+    vib_mul = 1.0f + p->vib * lfo;
     float pl = 0.0f, pr = 0.0f;
     for (int i = 0; i < NVOICES; i++) {
         voice_t *v = &vo[i];
         if (!v->on) continue;
-        v->env += v->gate ? (1.0f - v->env) * 0.00009f : -v->env * 0.00006f;
+        v->env += v->gate ? (1.0f - v->env) * v->att : -v->env * v->rel;
         if (!v->gate && v->env < 0.002f) { v->on = 0; continue; }
-        float s = v_read(v) * v->env;
+        float s = v_read(v) * v->env * v->gain;
         pl += s * v->l;
         pr += s * v->r;
     }
     static float fl, fr;
-    float k = 0.08f + 0.0092f * (float)st.color;
+    float k = fm_clampf((0.08f + 0.0092f * (float)st.color) * p->tone, 0.02f, 1.0f);
     fl += (pl - fl) * k;
     fr += (pr - fr) * k;
     static float dl, dr;                         /* above 50, COLOR also lifts the treble */
@@ -487,8 +563,8 @@ static void engine_frame(float *outl, float *outr)
     duck_env += (ab - duck_env) * (ab > duck_env ? 0.01f : 0.0008f);
     float duck = 1.0f - clamp((int32_t)(duck_env * 1000.0f), 0, 450) * 0.001f;
     float g = (float)st.pad_vol * 0.0011f * duck;
-    pl = tl * g;
-    pr = tr * g;
+    pl = tl * g * (1.0f - p->trem * (0.5f + 0.5f * lfo));       /* both sides breathe together */
+    pr = tr * g * (1.0f - p->trem * (0.5f + 0.5f * lfo));
     float shot = shots_frame() * 0.4f;           /* through the PAD effects and reverb, never ducked */
     pl += shot;
     pr += shot;

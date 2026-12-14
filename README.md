@@ -1,6 +1,6 @@
 # MemCard
 
-Version **0.5** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+Version **0.6** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
@@ -18,7 +18,7 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | Control | Function |
 | --- | --- |
 | HOME | PAD (at power-on) / BREAK (same view) |
-| PRESETS | BREAK: scene. PAD: pad sound (Dream, Cream, Air, Glass, CFVA) |
+| PRESETS | BREAK: scene. PAD: pad sound (Cloud, Moss, Lagoon, Breeze, Ocean, Mist, Dune, Cascade, Moon, Meadow, Snow, River, Rain) |
 | PLAY | Start and stop |
 | REC | Record what you play (slices, chords, voices) into a 2-bar loop; again stops recording; SEL + REC empties it. PLAY replays it |
 | OCT - / + | Pad octave, -1 to +1 |
@@ -27,7 +27,7 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | BREAK and PAD: black keys | Effects and voices (one-shots); SEL + first two: FX 49, FX 53 |
 | K1-K4 | Break level, pad level, space, BPM |
 | PAD: white keys | Play chords |
-| PAD: SELECT | Chord type: SCALE (in D minor), m7, M7, m9, M9, 7, 9, sus2, sus4, add9, m11, 6, m, maj |
+| PAD: SELECT | Chord type: m7 (the start), M7, m9, M9, 7, 9, sus2, sus4, add9, m11, 6, m, maj |
 | SEQ | Pad steps. SEQ again starts / stops the sequence (off by default, PLAY stops it); HOME leaves: black keys 1-4 pick a step, white keys put a chord in it, SELECT sets its type, REC clears it |
 | FX | Effects page (below) |
 | EDIT | EQ: SELECT picks BREAK, PAD or ALL; K1 low, K2 mid, K3 high (50 = flat) |
