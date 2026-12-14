@@ -40,7 +40,7 @@ static struct {
     volatile uint8_t restart;
 } st;
 
-static double song;                      /* in sedicesimi */
+static uint64_t song;                    /* in sedicesimi, 32.32 (niente double sull'FM-1) */
 #include "userbrk.h"
 #define PCM_MAX (USER_MAX > BRK_MAX ? USER_MAX : BRK_MAX)
 static int16_t brk_pcm[PCM_MAX] PLAT_POOL;
@@ -164,9 +164,9 @@ static void engine_frame(float *outl, float *outr)
     uint32_t fx = st.fx, len = brk_len;
     float spb = SR * 15.0f / st.bpm;               /* campioni per sedicesimo */
     float slice = (float)len / 16.0f, b = 0.0f;
-    if (st.restart) { st.restart = 0; song = 0.0; cur_step = -1; }
+    if (st.restart) { st.restart = 0; song = 0; cur_step = -1; }
     if (st.playing) {
-        int32_t bar = (int32_t)(song / 16.0);
+        int32_t bar = (int32_t)(uint32_t)(song >> 36);
         int32_t step = (bar / 2) % NSTEPS;         /* ogni casella: 2 battute */
         if (step != cur_step && st.audition < 0) { cur_step = step; chord_on(st.prog[step]); }
     }
@@ -178,9 +178,9 @@ static void engine_frame(float *outl, float *outr)
     }
     if (st.playing || st.slice >= 0) {
         /* posizione "dritta": 32 sedicesimi = tutto il break */
-        double n16 = len < 44100u ? 16.0 : 32.0;   /* sotto i 2 s e' un loop di una battuta */
-        double at = song - n16 * (double)(int32_t)(song / n16);
-        float pos = (float)(at / n16) * (float)len;
+        uint32_t n16 = len < 44100u ? 16u : 32u;   /* sotto i 2 s e' un loop di una battuta */
+        float at = (float)(uint32_t)((song & (((uint64_t)n16 << 32) - 1u)) >> 16) / 65536.0f;
+        float pos = at / (float)n16 * (float)len;
         float rate = (float)len / ((float)n16 * spb);
         if (st.slice != was_slice) { was_slice = st.slice; held_pos = 0.0f; }
         if (fx != was_fx) { was_fx = fx; roll_start = (uint32_t)(pos / slice) * (uint32_t)slice; held_pos = 0.0f; }
@@ -214,7 +214,7 @@ static void engine_frame(float *outl, float *outr)
             tape = 1.0f;
         b = brk_at(pos) * ((fx & 1u << FX_STOP) ? tape : 1.0f);
         if (fx & 1u << FX_GATE) {
-            float ph = (float)(song * 2.0 - (double)(int32_t)(song * 2.0));
+            float ph = (float)((uint32_t)song >> 7) / 16777216.0f;   /* fase di mezzo sedicesimo */
             if (ph > 0.5f) b = 0.0f;
         }
     }
@@ -260,8 +260,8 @@ static void engine_frame(float *outl, float *outr)
     *outl = l / (1.0f + 0.25f * fm_fabsf(l));
     *outr = r / (1.0f + 0.25f * fm_fabsf(r));
     if (st.playing) {
-        int32_t before = (int32_t)(song / 32.0);
-        song += 1.0 / (double)spb;
-        if ((int32_t)(song / 32.0) != before && st.brk_next != st.brk) brk_load(st.brk_next);
+        uint32_t before = (uint32_t)(song >> 37);
+        song += (uint32_t)(4294967296.0f / spb);
+        if ((uint32_t)(song >> 37) != before && st.brk_next != st.brk) brk_load(st.brk_next);
     }
 }

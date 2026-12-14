@@ -161,7 +161,7 @@ static void draw(void)
         card_blit(0, 0);
         cv_blit(0, 24);
     } else {
-        int32_t playing = st.playing ? (int32_t)(song / 32.0) % NSTEPS : -1;
+        int32_t playing = st.playing ? (int32_t)((uint32_t)(song >> 37) % NSTEPS) : -1;
         cv_begin(240, 144, C_BLACK);
         for (int i = 0; i < NSTEPS; i++) {
             int32_t x = 6 + i * 58;
@@ -177,7 +177,7 @@ static void draw(void)
     cv_begin(240, 72, C_BLACK);
     if (ui.page == 0) {                               /* le 16 slice */
         uint32_t len = brk_len;
-        int32_t now = st.slice >= 0 ? st.slice : st.playing ? (int32_t)(song * 0.5) % 16 : -1;
+        int32_t now = st.slice >= 0 ? st.slice : st.playing ? (int32_t)((uint32_t)(song >> 33) % 16u) : -1;
         for (int x = 0; x < 224; x++) {
             uint32_t a = (uint32_t)x * len / 224u;
             int32_t m = 0;
