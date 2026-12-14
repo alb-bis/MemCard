@@ -1,4 +1,4 @@
-# Compila MemCard per l'FM-1 con il toolchain JieLi fissato da fm1-base (base/tools/toolchain.lock).
+# Builds MemCard for the FM-1 with the JieLi toolchain pinned by fm1-base (base/tools/toolchain.lock).
 name: build
 
 on:
@@ -24,17 +24,17 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
 
-      - name: ffmpeg (per i sample)
+      - name: ffmpeg (for the samples)
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
-      - name: Pacchetti Python (uv.lock)
+      - name: Python packages (uv.lock)
         working-directory: base
         run: uv sync --frozen --group extras
 
-      - name: Toolchain JieLi e file dell'SDK
+      - name: JieLi toolchain and SDK files
         run: base/tools/setup_toolchain.sh --only jieli,ac79-sdk
 
-      - name: Compila
+      - name: Build
         run: base/.venv/bin/python base/tools/build.py app
 
       - uses: actions/upload-artifact@v4

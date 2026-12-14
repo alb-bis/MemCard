@@ -1,12 +1,24 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* MemCard: HOME = il break (tasti bianchi le slice, neri gli effetti), SEQ = il giro di pad. PLAY avvia. */
+/* MemCard UI. PRESETS picks the scene, ALGORITHM switches BREAK / PAD, SEQ the pad steps, FX the effects,
+ * GLO the CPU meter. PLAY starts and stops. */
 #include "fastmath.h"
 #include "engine.h"
 #include "card.h"
 
+#ifndef APP_VERSION
+#define APP_VERSION "DEV"
+#endif
+
 static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
-static const char *const FXN[11] = {"R8", "R16", "R32", "REV", "FRZ", "HALF", "STOP", "GATE", "LPF", "HPF", "ECHO"};
-static const char *const CHORD[7] = {"DM9", "EM7B5", "FMAJ9", "GM9", "AM7", "BBMAJ9", "C9"};
+static const char *const BKN[11] = {"R8", "R16", "R32", "REV", "FRZ", "HALF", "STOP", "GATE", "LPF", "HPF", "ECHO"};
+static const char *const ROOTS[7] = {"D", "E", "F", "G", "A", "Bb", "C"};
+static const char *const DIATONIC[7] = {"m9", "m7b5", "M9", "m9", "m7", "M9", "9"};
+
+enum { PG_BREAK, PG_PAD, PG_SEQ, PG_FX, PG_GLO };
+#define FX_ALL NT                            /* FX page target: break, pad or both */
+#define FX_TAP 350u                          /* shorter than this latches, longer is momentary */
+#define FX_CLEAR (NKEYS - 1)
+_Static_assert(NFX == FX_CLEAR, "one key per effect");
 
 static const char *brk_name(uint32_t i)
 {
@@ -15,8 +27,10 @@ static const char *brk_name(uint32_t i)
 }
 
 static struct {
-    uint8_t page, cursor, order[16], n;
+    uint8_t page, cursor, fx_to, last_key;
     uint32_t keys, btn, msg_until, last_draw;
+    uint32_t fx_lat[NT], fx_held, fx_before, fx_t[NFX];
+    uint32_t cpu_peak, cpu_next, peak_at;
     char msg[24];
 } ui;
 
@@ -31,12 +45,11 @@ void app_say(const char *a, const char *b)
 
 void app_init(void)
 {
-    static const int8_t giro[NSTEPS] = {0, 5, 3, 4};   /* Dm9 Bbmaj9 Gm9 Am7 */
-    for (int i = 0; i < NSTEPS; i++) st.prog[i] = giro[i];
-    st.bpm = 170.0f; st.slice = -1; st.audition = -1; st.slen = 2;
-    st.brk_vol = 80; st.pad_vol = 60; st.color = 50; st.motion = 30; st.space = 60; st.grain = 20; st.filt = 50;
-    brk_load(0);
-    st.brk_next = 0;
+    scenes_init();
+    st.slice = -1; st.audition = -1; st.slen = 2;
+    st.brk_vol = 80; st.pad_vol = 60; st.color = 50; st.motion = 30; st.filt = 50;
+    st.bpm = 170.0f; st.space = scene[0].space;
+    scene_enter(0, 1);
     tex_init();
 }
 
@@ -49,7 +62,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float g = (float)master_q12 / 4096.0f * 16000000.0f;
     for (uint32_t i = 0; i < n; i++) {
         float l = pl, r = pr;
-        if ((half ^= 1u)) {                    /* un campione calcolato ogni due: interpolato */
+        if ((half ^= 1u)) {                    /* one sample computed out of two: interpolated */
             float nl, nr;
             engine_frame(&nl, &nr);
             l = (pl + nl) * 0.5f; r = (pr + nr) * 0.5f;
@@ -60,72 +73,179 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     }
 }
 
-static void knob(uint32_t e, volatile uint8_t *v, const char *name)
+static void knob(int32_t d, volatile uint8_t *v, const char *name)
 {
-    int32_t d = plat_enc((int)e);
     if (!d) return;
     *v = (uint8_t)clamp((int32_t)*v + d * 4, 0, 100);
     app_say(name, "");
 }
 
+static void cat(char *t, const char *s) { while (*t) t++; while ((*t++ = *s++)) {} }
+
+static void chord_name(char *t, int32_t deg, int32_t type)
+{
+    t[0] = 0;
+    if (deg < 0) { cat(t, "-"); return; }
+    cat(t, ROOTS[deg % 7]);
+    cat(t, type ? CHTYPE[type].name : DIATONIC[deg % 7]);
+}
+
+static void say_chord(int32_t deg, int32_t type)
+{
+    char t[12];
+    chord_name(t, deg, type);
+    app_say("CHORD", t);
+}
+
+/* ---- FX page ---- */
+static void fx_send(void)
+{
+    for (int i = 0; i < NT; i++)
+        fx_mask[i] = ui.fx_lat[i] | (ui.fx_to == i || ui.fx_to == FX_ALL ? ui.fx_held : 0u);
+}
+
+static uint32_t fx_shown(void)               /* what is on for the chosen target (ALL: on both) */
+{
+    if (ui.fx_to < NT) return ui.fx_lat[ui.fx_to] | ui.fx_held;
+    return (ui.fx_lat[T_BREAK] & ui.fx_lat[T_PAD]) | ui.fx_held;
+}
+
+static void fx_keys(uint32_t keys)
+{
+    uint32_t down = keys & ~ui.keys, up = ui.keys & ~keys;
+    for (int k = 0; k < NFX; k++) {
+        uint32_t b = 1u << k;
+        if (down & b) {                      /* remember how it was, for a tap */
+            ui.fx_before = (ui.fx_before & ~b) | (fx_shown() & b);
+            ui.fx_t[k] = plat_ms();
+            ui.fx_held |= b;
+        }
+        if (up & ui.fx_held & b) {
+            ui.fx_held &= ~b;
+            if (plat_ms() - ui.fx_t[k] < FX_TAP)
+                for (int i = 0; i < NT; i++)
+                    if (ui.fx_to == i || ui.fx_to == FX_ALL)
+                        ui.fx_lat[i] = ui.fx_before & b ? ui.fx_lat[i] & ~b : ui.fx_lat[i] | b;
+        }
+    }
+    if (down >> FX_CLEAR & 1u)
+        for (int i = 0; i < NT; i++)
+            if (ui.fx_to == i || ui.fx_to == FX_ALL) ui.fx_lat[i] = 0;
+    fx_send();
+}
+
+static void page(uint8_t p)                  /* keys already down do not count as new on the next page */
+{
+    if (ui.page == p) return;
+    ui.page = p;
+    st.slice = -1; st.audition = -1; st.fx = 0;
+    ui.fx_held = 0;
+    fx_send();
+    ui.keys = plat_keys();
+}
+
+static void scene_step(int d)
+{
+    uint32_t i = st.scn_next;
+    do i = (i + NALL + (d > 0 ? 1u : NALL - 1u)) % NALL; while (!brk_size(i));   /* skip empty slots */
+    char t[10] = "SCENE ";
+    t[6] = (char)('1' + i); t[7] = 0;
+    app_say(t, st.playing ? "QUEUED" : brk_name(i));
+    if (st.playing) st.scn_next = (uint8_t)i;
+    else scene_enter(i, 1);
+}
+
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), down = btn & ~ui.btn;
-    if (down & 1u << B_HOME) ui.page = 0;
-    if (down & 1u << B_SEQ) ui.page = 1;
+    int32_t ds = plat_enc(EN_SELECT), da = plat_enc(EN_ALGO), dp = plat_enc(EN_PRESET);
+    int32_t d1 = plat_enc(EN_K1), d2 = plat_enc(EN_K2), d3 = plat_enc(EN_K3), d4 = plat_enc(EN_K4);
+
+    if (down & 1u << B_HOME) page(PG_BREAK);
+    if (down & 1u << B_SEQ) page(ui.page == PG_SEQ ? PG_PAD : PG_SEQ);
+    if (down & 1u << B_FX) page(ui.page == PG_FX ? PG_BREAK : PG_FX);
+    if (down & 1u << B_GLO) page(ui.page == PG_GLO ? PG_BREAK : PG_GLO);
+    if (da) page(da > 0 ? PG_PAD : PG_BREAK);
+    if (dp) scene_step(dp);
     if (down & 1u << B_PLAY) {
-        if (st.playing) { st.playing = 0; app_panic(); }
+        if (st.playing) { app_panic(); if (st.scn_next != st.scn) scene_enter(st.scn_next, 1); }
         else { st.restart = 1; st.playing = 1; }
     }
-    if (ui.page == 1 && (down & 1u << B_REC)) { st.prog[ui.cursor] = -1; app_say("CASELLA VUOTA", ""); }
-    for (int k = 0; k < 16; k++) {
-        uint32_t bit = 1u << WK[k];
-        if ((keys & bit) && !(ui.keys & bit)) {
-            if (ui.page == 0) st.slice = (int8_t)k;
-            else {
-                st.prog[ui.cursor] = (int8_t)k;
-                st.audition = (int8_t)k;
-                app_say("ACCORDO", CHORD[k % 7]);
+
+    scene_t *sc = &scene[st.scn];
+    if (ui.page == PG_SEQ && (down & 1u << B_REC)) { sc->prog[ui.cursor] = -1; app_say("STEP CLEARED", ""); }
+    if (ui.page == PG_FX)
+        fx_keys(keys);
+    else {
+        for (int k = 0; k < 16; k++) {
+            uint32_t bit = 1u << WK[k];
+            if ((keys & bit) && !(ui.keys & bit)) {
+                if (ui.page == PG_BREAK) st.slice = (int8_t)k;
+                else if (ui.page != PG_GLO) {
+                    int32_t type = sc->ltype;
+                    if (ui.page == PG_SEQ) { sc->prog[ui.cursor] = (int8_t)k; sc->type[ui.cursor] = (uint8_t)type; }
+                    ui.last_key = (uint8_t)k;
+                    st.audition = k | type << 8;
+                    say_chord(k, type);
+                }
+            } else if (!(keys & bit) && (ui.keys & bit)) {
+                if (st.slice == k) st.slice = -1;
+                if (st.audition >= 0 && (st.audition & 255) == k) st.audition = -1;
             }
-        } else if (!(keys & bit) && (ui.keys & bit)) {
-            if (st.slice == k) st.slice = -1;
-            if (st.audition == k) st.audition = -1;
+        }
+        uint32_t fx = 0;
+        for (int k = 0; k < 11; k++)
+            if (keys >> BK[k] & 1u) fx |= 1u << k;
+        st.fx = ui.page == PG_BREAK ? fx : 0u;
+        if (ui.page == PG_SEQ)               /* the first four black keys pick the step */
+            for (int k = 0; k < NSTEPS; k++)
+                if ((keys & ~ui.keys) >> BK[k] & 1u) ui.cursor = (uint8_t)k;
+    }
+
+    if (ds) {
+        if (ui.page == PG_FX) {
+            ui.fx_to = (uint8_t)((ui.fx_to + NT + 1 + (ds > 0 ? 1 : -1)) % (NT + 1));
+            fx_send();
+        } else if (ui.page == PG_PAD || ui.page == PG_SEQ) {   /* the chord type */
+            int step = ui.page == PG_SEQ && sc->prog[ui.cursor] >= 0;
+            int32_t t = (step ? sc->type[ui.cursor] : sc->ltype) + (ds > 0 ? 1 : -1);
+            t = (t + NCHTYPES) % NCHTYPES;
+            sc->ltype = (uint8_t)t;
+            if (step) sc->type[ui.cursor] = (uint8_t)t;
+            if (st.audition >= 0) st.audition = (st.audition & 255) | t << 8;
+            app_say("TYPE", CHTYPE[t].name);
         }
     }
-    uint32_t fx = 0;
-    for (int k = 0; k < 11; k++)
-        if (keys >> BK[k] & 1u) fx |= 1u << k;
-    st.fx = fx;
 
-    int32_t d;
-    if ((d = plat_enc(EN_SELECT)) != 0) { st.bpm = (float)clamp((int32_t)st.bpm + d, 80, 220); app_say("TEMPO", ""); }
-    if ((d = plat_enc(EN_ALGO)) != 0) {
-        if (ui.page == 0) {
-            uint32_t i = st.brk_next;
-            do i = (i + NALL + (d > 0 ? 1u : NALL - 1u)) % NALL; while (!brk_size(i));   /* salta gli slot vuoti */
-            st.brk_next = (uint8_t)i;
-            app_say(brk_name(i), st.playing ? "IN CODA" : "");
-            if (!st.playing) brk_load(st.brk_next);
-        } else
-            ui.cursor = (uint8_t)((ui.cursor + NSTEPS + (d > 0 ? 1 : -1)) % NSTEPS);
-    }
-    if (ui.page == 0 && st.slice >= 0) {             /* tasto tenuto: lunghezza e pitch della slice */
-        if ((d = plat_enc(EN_K1)) != 0) st.slen = (uint8_t)clamp((int32_t)st.slen + d, 1, 8);
-        if ((d = plat_enc(EN_K2)) != 0) st.spitch = (int8_t)clamp(st.spitch + d, -12, 12);
-    } else if (btn >> B_SEL & 1u) {
-        knob(EN_K1, &st.filt, "FILTRO PAD");
-        knob(EN_K2, &st.space, "SPAZIO");
-    } else if (ui.page == 0) {
-        knob(EN_K1, &st.brk_vol, "BREAK"); knob(EN_K2, &st.pad_vol, "PAD");
-        knob(EN_K3, &st.space, "SPAZIO"); knob(EN_K4, &st.grain, "GRANA");
-    } else {
-        knob(EN_K1, &st.color, "COLORE"); knob(EN_K2, &st.motion, "MOVIMENTO");
-        knob(EN_K3, &st.space, "SPAZIO"); knob(EN_K4, &st.grain, "GRANA");
+    if (ui.page == PG_FX) {
+        const int32_t d[NAM] = {d1, d2, d3, d4};
+        for (int k = 0; k < NAM; k++)
+            for (int i = 0; i < NT; i++)
+                if (d[k] && (ui.fx_to == i || ui.fx_to == FX_ALL))
+                    fx_am[i][k] = (uint8_t)clamp((int32_t)fx_am[i][k] + 2 * d[k], 0, 100);
+    } else if (ui.page == PG_BREAK && st.slice >= 0) {       /* a key held: slice length and pitch */
+        if (d1) st.slen = (uint8_t)clamp((int32_t)st.slen + d1, 1, 8);
+        if (d2) st.spitch = (int8_t)clamp(st.spitch + d2, -12, 12);
+    } else if (ui.page != PG_GLO) {
+        if (btn >> B_SEL & 1u) {
+            knob(d1, &st.filt, "PAD FILTER");
+            knob(d2, &st.space, "SPACE");
+        } else {
+            if (ui.page == PG_BREAK) { knob(d1, &st.brk_vol, "BREAK"); knob(d2, &st.pad_vol, "PAD"); }
+            else { knob(d1, &st.color, "COLOR"); knob(d2, &st.motion, "MOTION"); }
+            knob(d3, &st.space, "SPACE");
+            if (d4) { st.bpm = (float)clamp((int32_t)st.bpm + d4, 80, 220); app_say("TEMPO", ""); }
+        }
     }
     ui.keys = keys;
     ui.btn = btn;
+
+    uint32_t lit = btn | (st.playing ? 1u << B_PLAY : 0u), klit = keys;
+    if (ui.fx_lat[0] | ui.fx_lat[1] | ui.fx_held) lit |= 1u << B_FX;
+    if (ui.page == PG_SEQ) { lit |= 1u << B_SEQ; klit |= 1u << BK[ui.cursor]; }
+    if (ui.page == PG_FX) klit = fx_shown() | (fx_shown() ? 1u << FX_CLEAR : 0u);
     plat_glow(1);
-    plat_leds(btn | (st.playing ? 1u << B_PLAY : 0u), keys);
+    plat_leds(lit, klit);
 }
 
 void app_input_only(void) { input(); }
@@ -143,63 +263,182 @@ static void center(int32_t x, int32_t y, int32_t w, const felucca_font_t *f, con
     cv_text(x + (w - text_w(f, s)) / 2, y, f, s, c);
 }
 
-static void draw(void)
+#define INK RGB(232, 228, 250)
+#define SOFT RGB(130, 122, 165)
+#define HI RGB(255, 170, 120)
+#define LINE RGB(52, 46, 82)
+
+static void draw_break_wave(void)            /* the 16 slices */
+{
+    uint32_t len = brk_len;
+    int32_t now = st.slice >= 0 ? st.slice
+                : st.playing ? (int32_t)((uint32_t)(song >> 32) % brk_steps(len) * 16u / brk_steps(len)) : -1;
+    for (int x = 0; x < 224; x++) {
+        uint32_t a = (uint32_t)x * len / 224u;
+        int32_t m = 0;
+        for (uint32_t i = a; i < a + len / 224u; i += 4) {
+            int32_t v = brk_pcm[i] < 0 ? -brk_pcm[i] : brk_pcm[i];
+            if (v > m) m = v;
+        }
+        int32_t h = 1 + m * 13 / 32768;
+        cv_rect(8 + x, 16 - h, 1, 2 * h, x / 14 == now ? HI : SOFT);
+    }
+    for (int k = 0; k < 11; k++)
+        if (st.fx >> k & 1u) center(0, 30, 240, &FONT_XS, BKN[k], HI);
+}
+
+static void draw_pad_wave(void)              /* the pad sample, with the playhead of the lowest sounding note */
+{
+    const voice_t *v = 0;
+    for (int i = 0; i < NVOICES; i++)
+        if (vo[i].on && vo[i].gate && (!v || vo[i].inc < v->inc || (v->cream && !vo[i].cream))) v = &vo[i];
+    const uint8_t *env = v && v->cream ? env_cream : env_dream;
+    int32_t head = v ? (int32_t)(v->ad.pos * 224u / (v->cream ? CREAM_LEN : DREAM_LEN)) : -100;
+    for (int x = 0; x < 224; x++) {
+        int32_t h = 1 + env[x], d = x - head;
+        cv_rect(8 + x, 16 - h, 1, 2 * h, d >= -7 && d < 7 ? HI : v ? SOFT : LINE);
+    }
+    center(0, 30, 240, &FONT_XS, v && v->cream ? "CREAM PAD" : "DREAM PAD", SOFT);
+}
+
+static void draw_bottom(void)
+{
+    cv_begin(240, 72, C_BLACK);
+    if (ui.page == PG_BREAK) draw_break_wave();
+    else draw_pad_wave();
+    static const char *const KN[2][4] = {{"BREAK", "PAD", "SPACE", "BPM"}, {"COLOR", "MOTION", "SPACE", "BPM"}};
+    int p = ui.page != PG_BREAK;
+    const int32_t bpm = (int32_t)st.bpm;
+    const int32_t v[4] = {p ? st.color : st.brk_vol, p ? st.motion : st.pad_vol, st.space, (bpm - 80) * 100 / 140};
+    for (int i = 0; i < 4; i++) {
+        int32_t x = 4 + i * 59;
+        center(x, 44, 55, &FONT_XS, KN[p][i], SOFT);
+        cv_rect(x + 2, 62, 51, 5, LINE);
+        cv_rect(x + 2, 62, 51 * v[i] / 100, 5, HI);
+    }
+    cv_blit(0, 168);
+}
+
+static void draw_body(void)
 {
     char t[12];
-    uint16_t ink = RGB(232, 228, 250), soft = RGB(130, 122, 165), hi = RGB(255, 170, 120), line = RGB(52, 46, 82);
-    cv_begin(240, 24, C_BLACK);
-    num(t, (int32_t)st.bpm);
-    if (plat_ms() < ui.msg_until) cv_text(8, 4, &FONT_S, ui.msg, hi);
-    else cv_text(8, 4, &FONT_S, ui.page ? "PAD" : brk_name(st.brk), ink);
-    cv_text(232 - text_w(&FONT_S, t), 4, &FONT_S, t, st.playing ? hi : soft);
-    cv_blit(0, 0);
-
-    if (ui.page == 0) {
-        float ang = (float)(plat_ms() % 6000u) / 6000.0f * 6.2831853f;
-        card_render(plat_ms(), ang);
+    if (ui.page == PG_BREAK) {
+        card_render(plat_ms(), (float)(plat_ms() % 6000u) / 6000.0f * 6.2831853f);
         cv_begin(240, 144, C_BLACK);
         card_blit(0, 0);
         cv_blit(0, 24);
+        return;
+    }
+    const scene_t *sc = &scene[st.scn];
+    int32_t playing = st.playing ? (int32_t)((uint32_t)(song >> 37) % NSTEPS) : -1;
+    cv_begin(240, 144, C_BLACK);
+    if (ui.page == PG_PAD) {
+        int32_t key = st.audition >= 0 ? st.audition
+                    : playing >= 0 && sc->prog[playing] >= 0 ? sc->prog[playing] | sc->type[playing] << 8 : -1;
+        chord_name(t, key < 0 ? -1 : key & 255, key < 0 ? 0 : key >> 8);
+        cv_rect(30, 22, 180, 52, key >= 0 ? RGB(92, 66, 150) : LINE);
+        center(0, 38, 240, &FONT_S, t, INK);
+        center(0, 88, 240, &FONT_XS, "CHORD TYPE", SOFT);
+        center(0, 102, 240, &FONT_S, CHTYPE[sc->ltype].name, HI);
+        center(0, 126, 240, &FONT_XS, "WHITE KEYS: PLAY   SELECT: TYPE", SOFT);
     } else {
-        int32_t playing = st.playing ? (int32_t)((uint32_t)(song >> 37) % NSTEPS) : -1;
-        cv_begin(240, 144, C_BLACK);
         for (int i = 0; i < NSTEPS; i++) {
             int32_t x = 6 + i * 58;
-            cv_rect(x, 40, 54, 60, i == playing ? RGB(92, 66, 150) : line);
-            if (i == ui.cursor) cv_rect(x, 102, 54, 4, hi);
-            center(x, 62, 54, &FONT_XS, st.prog[i] < 0 ? "-" : CHORD[st.prog[i] % 7], ink);
+            cv_rect(x, 40, 54, 60, i == playing ? RGB(92, 66, 150) : LINE);
+            if (i == ui.cursor) cv_rect(x, 102, 54, 4, HI);
+            chord_name(t, sc->prog[i], sc->type[i]);
+            center(x, 62, 54, &FONT_XS, t, INK);
         }
-        center(0, 12, 240, &FONT_XS, "GIRO: 2 BATTUTE PER CASELLA", soft);
-        center(0, 120, 240, &FONT_XS, "TASTI BIANCHI: ACCORDO   REC: SVUOTA", soft);
-        cv_blit(0, 24);
+        center(0, 6, 240, &FONT_XS, "STEPS: 2 BARS EACH", SOFT);
+        center(0, 22, 240, &FONT_XS, "BLACK KEYS 1-4: PICK STEP", SOFT);
+        center(0, 114, 240, &FONT_XS, "WHITE KEYS: CHORD", SOFT);
+        center(0, 128, 240, &FONT_XS, "SELECT: TYPE   REC: CLEAR", SOFT);
     }
+    cv_blit(0, 24);
+}
 
-    cv_begin(240, 72, C_BLACK);
-    if (ui.page == 0) {                               /* le 16 slice */
-        uint32_t len = brk_len;
-        int32_t now = st.slice >= 0 ? st.slice : st.playing ? (int32_t)((uint32_t)(song >> 33) % 16u) : -1;
-        for (int x = 0; x < 224; x++) {
-            uint32_t a = (uint32_t)x * len / 224u;
-            int32_t m = 0;
-            for (uint32_t i = a; i < a + len / 224u; i += 4) {
-                int32_t v = brk_pcm[i] < 0 ? -brk_pcm[i] : brk_pcm[i];
-                if (v > m) m = v;
-            }
-            int32_t h = 1 + m * 13 / 32768;
-            cv_rect(8 + x, 16 - h, 1, 2 * h, x / 14 == now ? hi : soft);
+/* FX page: all 27 keys, in three columns of nine, in key order; drawn in two bands of 120 rows */
+static void draw_fx(void)
+{
+    static const char *const TO[NT + 1] = {"BREAK", "PAD", "ALL"};
+    static const char *const KEY[12] = {"F", "F#", "G", "Ab", "A", "Bb", "B", "C", "C#", "D", "Eb", "E"};
+    static const char *const NAME[NFX] = {"CHORUS", "FLANGER", "PHASER", "DRIVE", "CRUSH", "REVERB", "DELAY",
+        "LOWPASS", "HIPASS", "GATE 8", "GATE 16", "PUMP", "TREMOLO", "AUTOPAN", "VIBRATO", "WAH", "SWEEP",
+        "FREEZE", "HALF", "RADIO", "ROLL 8", "ROLL 16", "REVERSE", "TAPESTP", "GATE 3", "MUTE"};
+    static const char *const AM[NAM] = {"CHORUS", "REVERB", "DELAY", "DRIVE"};
+    const uint16_t tc[NT + 1] = {HI, RGB(170, 140, 255), INK};
+    uint16_t col = tc[ui.fx_to];
+    uint32_t on = fx_shown();
+    char t[8];
+    for (int band = 0; band < 2; band++) {
+        int32_t o = -120 * band;
+        cv_begin(240, 120, C_BLACK);
+        for (int i = 0; i <= NT; i++) {
+            int32_t x = 4 + 60 * i;
+            if (i == ui.fx_to) cv_rect(x, o + 2, 54, 20, tc[i]);
+            else cv_rect(x, o + 20, 54, 2, LINE);
+            center(x, o + 4, 54, &FONT_S, TO[i], i == ui.fx_to ? C_BLACK : SOFT);
         }
-        for (int k = 0; k < 11; k++)
-            if (st.fx >> k & 1u) center(0, 30, 240, &FONT_XS, FXN[k], hi);
+        for (int i = 0; i < NKEYS; i++) {
+            int32_t x = 2 + 80 * (i / 9), y = o + 26 + 18 * (i % 9);
+            int lit = i < NFX && (on >> i & 1u);
+            const char *name = i < NFX ? NAME[i] : "CLEAR";
+            cv_rect(x, y, 77, 16, lit ? col : RGB(34, 30, 52));
+            cv_text(x + 2, y + 1, &FONT_XS, KEY[i % 12], lit ? C_BLACK : SOFT);
+            cv_text(x + 75 - text_w(&FONT_XS, name), y + 1, &FONT_XS, name, lit ? C_BLACK : i < NFX ? INK : HI);
+        }
+        for (int i = 0; i < NAM; i++) {
+            int32_t x = 4 + 59 * i, v = fx_am[ui.fx_to < NT ? ui.fx_to : 0][i];
+            cv_text(x, o + 192, &FONT_XS, AM[i], SOFT);
+            num(t, v);
+            cv_text(x, o + 209, &FONT_S, t, INK);
+            cv_rect(x, o + 232, 52, 4, LINE);
+            cv_rect(x, o + 232, 52 * v / 100, 4, col);
+        }
+        cv_blit(0, 120u * (uint32_t)band);
     }
-    static const char *const KN[2][4] = {{"BREAK", "PAD", "SPAZIO", "GRANA"}, {"COLORE", "MOTO", "SPAZIO", "GRANA"}};
-    const uint8_t v[2][4] = {{st.brk_vol, st.pad_vol, st.space, st.grain}, {st.color, st.motion, st.space, st.grain}};
-    for (int i = 0; i < 4; i++) {
-        int32_t x = 4 + i * 59;
-        center(x, 44, 55, &FONT_XS, KN[ui.page][i], soft);
-        cv_rect(x + 2, 62, 51, 5, line);
-        cv_rect(x + 2, 62, 51 * v[ui.page][i] / 100, 5, hi);
+}
+
+/* GLO page: the same figures as Nightporter's */
+static void draw_glo(void)
+{
+    static const char *const L[4] = {"CPU NOW %", "CPU PEAK %", "AUDIO DROPOUTS", "VERSION"};
+    char v[3][8];
+    num(v[0], (int32_t)plat_cpu_pct());
+    num(v[1], (int32_t)ui.cpu_peak);
+    num(v[2], (int32_t)plat_xruns());
+    for (int band = 0; band < 2; band++) {
+        int32_t o = -120 * band;
+        cv_begin(240, 120, C_BLACK);
+        cv_text(12, o + 14, &FONT_S, "SETUP", INK);
+        for (int i = 0; i < 4; i++) {
+            int32_t y = o + 62 + 32 * i;
+            const char *val = i < 3 ? v[i] : APP_VERSION;
+            cv_text(12, y, &FONT_S, L[i], SOFT);
+            cv_text(228 - text_w(&FONT_S, val), y, &FONT_S, val, i == 1 ? INK : HI);
+        }
+        cv_text(12, o + 214, &FONT_XS, "HOME: EXIT", SOFT);
+        cv_blit(0, 120u * (uint32_t)band);
     }
-    cv_blit(0, 168);
+}
+
+static void draw(void)
+{
+    char t[16], head[20] = "S0 ";
+    if (ui.page == PG_FX) { draw_fx(); return; }
+    if (ui.page == PG_GLO) { draw_glo(); return; }
+    head[1] = (char)('1' + st.scn);
+    cat(head, brk_name(st.scn));
+    if (ui.page == PG_PAD) cat(head, "  PAD");
+    if (ui.page == PG_SEQ) cat(head, "  SEQ");
+    cv_begin(240, 24, C_BLACK);
+    num(t, (int32_t)st.bpm);
+    if (plat_ms() < ui.msg_until) cv_text(8, 4, &FONT_S, ui.msg, HI);
+    else cv_text(8, 4, &FONT_S, head, INK);
+    cv_text(232 - text_w(&FONT_S, t), 4, &FONT_S, t, st.playing ? HI : SOFT);
+    cv_blit(0, 0);
+    draw_body();
+    draw_bottom();
 }
 
 void app_ui_init(void) { plat_leds(0, 0); draw(); }
@@ -207,10 +446,15 @@ void app_ui_init(void) { plat_leds(0, 0); draw(); }
 void app_frame(void)
 {
     input();
-    if (plat_ms() - ui.last_draw >= 33u) { ui.last_draw = plat_ms(); draw(); }
+    /* CPU peak: the worst reading of the last two to four seconds */
+    uint32_t cpu = plat_cpu_pct(), now = plat_ms();
+    if (cpu > ui.cpu_next) ui.cpu_next = cpu;
+    if (cpu > ui.cpu_peak) ui.cpu_peak = cpu;
+    if (now - ui.peak_at >= 2000u) { ui.peak_at = now; ui.cpu_peak = ui.cpu_next; ui.cpu_next = 0; }
+    if (now - ui.last_draw >= 33u) { ui.last_draw = now; draw(); }
 }
 
-/* ---- file per il computer: i 6 slot (protocollo companion di fm1-base) ---- */
+/* ---- files for the computer: the 6 slots (fm1-base's companion protocol) ---- */
 int app_file_busy(void) { return st.playing; }
 
 int app_file(uint32_t i, plat_file_info_t *f)
@@ -233,15 +477,16 @@ int app_file_read(uint32_t i, uint32_t off, void *dst, uint32_t n)
     return 0;
 }
 
-static void slot_gone(uint32_t i)            /* lo slot sta cambiando: se suonava, torna al primo break */
+static void slot_gone(uint32_t i)            /* the slot is changing: if it was playing, back to scene 1 */
 {
-    if (st.brk == NBREAKS + i || st.brk_next == NBREAKS + i) { brk_load(0); st.brk_next = 0; }
+    if (st.scn == NBREAKS + i || st.scn_next == NBREAKS + i) scene_enter(0, 1);
 }
 
 int app_file_begin(uint32_t i, uint32_t size)
 {
     if (i >= USLOTS || size < 16u || size > USLOT_BYTES) return -1;
     slot_gone(i);
+    scene[NBREAKS + i].bpm = 0;                /* a new loop: its own tempo again */
     if (plat_data_erase(uslot(i))) return -1;
     uw.erased = 0x1000u;
     return 0;
@@ -255,7 +500,7 @@ int app_file_write(uint32_t i, uint32_t off, const void *src, uint32_t n)
         if (plat_data_erase(uslot(i) + uw.erased)) return -1;
         uw.erased += 0x1000u;
     }
-    while (n && off < 8u) { uw.head[off++] = *s++; n--; }   /* l'intestazione resta in RAM */
+    while (n && off < 8u) { uw.head[off++] = *s++; n--; }   /* the header stays in RAM */
     return n ? plat_data_write(uslot(i) + off, s, n) : 0;
 }
 
@@ -268,7 +513,7 @@ int app_file_commit(uint32_t i, uint32_t size, uint32_t crc)
     uint32_t len = mc_rd32(uw.head + 4);
     if (mc_rd32(uw.head) != 0x3142434Du || len > USER_MAX || 8u + (len + 1u) / 2u != size) return -1;
     if (plat_data_write(uslot(i), uw.head, 8u)) return -1;
-    app_say(brk_name(NBREAKS + i), "CARICATO");
+    app_say(brk_name(NBREAKS + i), "LOADED");
     return 0;
 }
 
@@ -280,7 +525,7 @@ int app_file_delete(uint32_t i)
 }
 
 #ifdef PLAT_HOST
-/* per le prove: "load SLOT FILE.mcb" fa gli stessi passi del computer */
+/* for tests: "load SLOT FILE.mcb" does the same steps as the computer */
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
 {
     if (strcmp(cmd, "load")) return 0;
@@ -292,7 +537,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
     for (uint32_t off = 0; !r && off < n; off += 512u)
         r = app_file_write(i, off, buf + off, n - off < 512u ? n - off : 512u);
     if (!r) r = app_file_commit(i, n, crc_add(0xFFFFFFFFu, buf, n) ^ 0xFFFFFFFFu);
-    printf("  load slot %u: %s (%u campioni)\n", i, r ? "FALLITO" : "ok", user_len(i));
+    printf("  load slot %u: %s (%u samples)\n", i, r ? "FAILED" : "ok", user_len(i));
     return 1;
 }
 int app_expect(const char *what, int *got) { (void)what; (void)got; return 0; }

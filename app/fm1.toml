@@ -1,4 +1,4 @@
-# MemCard: impostazioni di build (base/tools/build.py app)
+# MemCard: build settings (base/tools/build.py app)
 name = "MEMCARD"
 id_prefix = "FM-1_77"
 usb_manufacturer = "MemCard"
@@ -8,10 +8,10 @@ words = "words.tsv"
 ble = false
 companion = true
 gen = ["tools/samples.py {gen}/samples.h"]
-tagline = "pad onirici e break"
+tagline = "dreamy pads and breaks"
 repo = "https://github.com/alb-bis/MemCard"
 licence = "MPL-2.0"
 author = "alb-bis"
-description = "Pad onirici sequenziati e un break da spezzettare."
+description = "Dreamy pads to play or sequence, and breaks to chop."
 tags = ["sampler", "ambient"]
 credits = "Costruito su fm1-base."

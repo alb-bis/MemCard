@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* Motore audio di MemCard: break a slice, giro di pad, riverbero. Calcola a 22050 Hz, esce a 44100 Hz. */
+/* MemCard audio engine: sliced breaks, pad chords, scenes, reverb. Computes at 22050 Hz, outputs at 44100 Hz. */
 #include "fastmath.h"
 #include "samples.h"
 
 #define SR 22050.0f
 #define NSTEPS 4
 #define NVOICES 20
+#include "fx.h"
 
 /* ---- IMA ADPCM ---- */
 static const int16_t AD_STEP[89] = {7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,
@@ -26,47 +27,98 @@ static int32_t ad_next(adpcm_t *a, const uint8_t *d)
     return a->pred;
 }
 
-/* ---- stato ---- */
+/* ---- state ---- */
+#include "userbrk.h"
+#define NALL (NBREAKS + USLOTS)              /* one scene per break: the built-in ones, then the user slots */
+enum { CH_SCALE, NCHTYPES = 14 };
+
+typedef struct {
+    int8_t prog[NSTEPS];                     /* chord degree of each step, -1 empty */
+    uint8_t type[NSTEPS];                    /* chord type of each step */
+    uint8_t ltype;                           /* chord type of the white keys */
+    uint8_t space;
+    uint16_t bpm;                            /* 0 = the break's own tempo */
+} scene_t;
+static scene_t scene[NALL];
+
 static struct {
-    volatile uint8_t playing, brk, brk_next;
+    volatile uint8_t playing, scn, scn_next;
     volatile float bpm;
-    volatile int8_t slice;               /* tasto bianco tenuto, -1 nessuno */
-    volatile uint8_t slen;               /* lunghezza del loop in slice */
+    volatile int8_t slice;               /* white key held on BREAK, -1 none */
+    volatile uint8_t slen;               /* slice loop length */
     volatile int8_t spitch;
-    volatile uint32_t fx;                /* bit = tasto nero tenuto */
-    volatile uint8_t brk_vol, pad_vol, color, motion, space, grain, filt;   /* 0..100; filt 50 = aperto */
-    volatile int8_t prog[NSTEPS];        /* grado dell'accordo per casella, -1 vuota */
-    volatile int8_t audition;            /* grado suonato a mano, -1 nessuno */
+    volatile uint32_t fx;                /* BREAK page: bit = black key held */
+    volatile uint8_t brk_vol, pad_vol, color, motion, space, filt;   /* 0..100; filt 50 = open */
+    volatile int32_t audition;           /* chord held by hand: degree | type << 8, -1 none */
     volatile uint8_t restart;
 } st;
 
-static uint64_t song;                    /* in sedicesimi, 32.32 (niente double sull'FM-1) */
-#include "userbrk.h"
+static uint64_t song;                    /* in sixteenths, 32.32 (no doubles on the FM-1) */
 #define PCM_MAX (USER_MAX > BRK_MAX ? USER_MAX : BRK_MAX)
 static int16_t brk_pcm[PCM_MAX] PLAT_POOL;
 static volatile uint32_t brk_len = 16;
-#define NALL (NBREAKS + USLOTS)
 static uint32_t brk_size(uint32_t i) { return i < NBREAKS ? BREAKS[i].len : user_len(i - NBREAKS); }
 static float held_pos, tape = 1.0f, lp1, hp1, duck_env;
 static int32_t was_slice = -1;
 static uint32_t roll_start, was_fx;
 
-enum { FX_R8, FX_R16, FX_R32, FX_REV, FX_FRZ, FX_HLF, FX_STOP, FX_GATE, FX_LPF, FX_HPF, FX_ECHO };
+/* the BREAK page's black keys */
+enum { BK_R8, BK_R16, BK_R32, BK_REV, BK_FRZ, BK_HLF, BK_STOP, BK_GATE, BK_LPF, BK_HPF, BK_ECHO };
 
-static void brk_load(uint32_t i)
+/* the break is decoded a few samples per frame, well ahead of the playhead: no stall on a scene change */
+static struct { const uint8_t *d; adpcm_t a; volatile uint32_t k, n; } ld;
+static void brk_decode(uint32_t count)
 {
-    uint32_t n = brk_size(i);
-    if (!n) { i = 0; n = brk_size(0); }
-    const uint8_t *d = i < NBREAKS ? BREAKS[i].d : plat_data(uslot(i - NBREAKS)) + 8;
-    adpcm_t a = {0, 0, 0};
-    brk_len = 16;                        /* l'audio può girare durante la decodifica: sempre dentro il buffer */
-    for (uint32_t k = 0; k < n; k++)
-        brk_pcm[k] = (int16_t)ad_next(&a, d);
-    brk_len = n;
-    st.brk = (uint8_t)i;
+    while (count-- && ld.k < ld.n) brk_pcm[ld.k++] = (int16_t)ad_next(&ld.a, ld.d);
 }
 
-/* ---- voci dei pad ---- */
+static void brk_load(uint32_t i, int now)
+{
+    uint32_t n = brk_size(i);
+    ld.n = 0;
+    ld.d = i < NBREAKS ? BREAKS[i].d : plat_data(uslot(i - NBREAKS)) + 8;
+    ld.a = (adpcm_t){0, 0, 0};
+    ld.k = 0;
+    brk_len = 16;                        /* audio may run while we decode: always stay inside the buffer */
+    ld.n = n;
+    if (now) brk_decode(n);
+    brk_len = n;
+}
+
+static uint32_t brk_steps(uint32_t len) { return len < 44100u ? 16u : 32u; }   /* under 2 s: a one-bar loop */
+
+static void scene_enter(uint32_t i, int now)
+{
+    if (!brk_size(i)) i = 0;
+    scene[st.scn].bpm = (uint16_t)st.bpm;
+    scene[st.scn].space = st.space;
+    st.scn = st.scn_next = (uint8_t)i;
+    brk_load(i, now);
+    uint32_t len = brk_len;
+    int32_t native = (int32_t)((float)brk_steps(len) * SR * 15.0f / (float)len + 0.5f);
+    st.bpm = (float)(scene[i].bpm ? scene[i].bpm : clamp(native, 80, 220));
+    st.space = scene[i].space;
+}
+
+static void scenes_init(void)
+{
+    /* degrees in D minor: 0 = D, 1 = E, 2 = F, 3 = G, 4 = A, 5 = Bb, 6 = C */
+    static const int8_t prog[4][NSTEPS] = {{0, 5, 3, 4}, {0, 2, 5, 6}, {3, 4, 0, 0}, {5, 6, 0, 4}};
+    static const uint8_t type[4] = {CH_SCALE, 4 /* M9 */, 3 /* m9 */, 2 /* M7 */};
+    static const uint8_t space[4] = {60, 75, 45, 85};
+    for (uint32_t i = 0; i < NALL; i++) {
+        uint32_t k = i & 3u;
+        for (int n = 0; n < NSTEPS; n++) {
+            scene[i].prog[n] = prog[k][n];
+            scene[i].type[n] = k == 3u ? CH_SCALE : type[k];
+        }
+        scene[i].ltype = type[k];
+        scene[i].space = space[k];
+        scene[i].bpm = 0;
+    }
+}
+
+/* ---- pad voices ---- */
 typedef struct {
     uint8_t on, gate, cream;
     float env, inc, frac, a, b, l, r;
@@ -88,21 +140,35 @@ static float v_read(voice_t *v)
     return v->a + (v->b - v->a) * v->frac;
 }
 
-/* re minore: grado 0 = Dm, accordo di nona impilando terze nella scala */
+/* D minor. The chord types: "SCALE" stacks the thirds of the key, the others are fixed shapes on the key's note */
 static const int8_t SCALE[7] = {0, 2, 3, 5, 7, 8, 10};
 static int32_t scale_note(int32_t deg) { return 50 + 12 * (deg / 7) + SCALE[deg % 7]; }
 
-static void chord_on(int32_t deg)
+static const struct { const char *name; uint8_t n; int8_t iv[5]; } CHTYPE[NCHTYPES] = {
+    {"SCALE", 0, {0}},
+    {"m7", 4, {0, 3, 7, 10}},      {"M7", 4, {0, 4, 7, 11}},
+    {"m9", 5, {0, 3, 7, 10, 14}},  {"M9", 5, {0, 4, 7, 11, 14}},
+    {"7", 4, {0, 4, 7, 10}},       {"9", 5, {0, 4, 7, 10, 14}},
+    {"sus2", 4, {0, 2, 7, 12}},    {"sus4", 4, {0, 5, 7, 12}},
+    {"add9", 4, {0, 4, 7, 14}},    {"m11", 5, {0, 3, 7, 10, 17}},
+    {"6", 4, {0, 4, 7, 9}},        {"m", 4, {0, 3, 7, 12}},
+    {"maj", 4, {0, 4, 7, 12}},
+};
+
+static void chord_on(int32_t key)            /* degree | type << 8; < 0 = release */
 {
     for (int i = 0; i < NVOICES; i++) vo[i].gate = 0;
-    if (deg < 0) return;
-    for (int n = 0; n < 5; n++) {
-        int32_t note = scale_note((deg % 7) + 2 * n) + (deg >= 7 ? 12 : 0);
+    if (key < 0) return;
+    int32_t deg = key & 255, type = (key >> 8) & 255, d7 = deg % 7;
+    int count = type ? CHTYPE[type].n : d7 == 1 || d7 == 4 ? 4 : 5;    /* no flat ninths on E and A */
+    for (int n = 0; n < count; n++) {
+        int32_t note = type ? scale_note(deg) + CHTYPE[type].iv[n]
+                            : scale_note(d7 + 2 * n) + (deg >= 7 ? 12 : 0) + (deg >= 14 ? 12 : 0);
         if (n == 0 && note < 57) note += 12;
         for (int side = 0; side < 2; side++) {
             voice_t *v = 0;
             float low = 9.0f;
-            for (int i = 0; i < NVOICES; i++) {            /* libera, o la più bassa in rilascio */
+            for (int i = 0; i < NVOICES; i++) {            /* a free voice, or the quietest released one */
                 if (!vo[i].on) { v = &vo[i]; break; }
                 if (!vo[i].gate && vo[i].env < low) { low = vo[i].env; v = &vo[i]; }
             }
@@ -118,7 +184,7 @@ static void chord_on(int32_t deg)
     }
 }
 
-/* ---- riverbero (4 comb + 2 allpass per lato) ed eco ---- */
+/* ---- reverb (4 combs + 2 all-passes per side) and delay ---- */
 static int16_t comb[2][4][1801] PLAT_POOL;
 #define TO16(x) ((int16_t)clamp((int32_t)((x) * 8192.0f), -32767, 32767))
 #define FROM16(v) ((float)(v) / 8192.0f)
@@ -129,12 +195,12 @@ static float cs[2][4];
 static const uint16_t CL[2][4] = {{1116, 1277, 1422, 1617}, {1188, 1356, 1491, 1800}};
 static const uint16_t AL[2][2] = {{556, 225}, {600, 248}};
 
-static float reverb(int c, float x, float fb)
+static float reverb(int c, float x, float fb, float damp)
 {
     float y = 0.0f;
     for (int k = 0; k < 4; k++) {
         float v = FROM16(comb[c][k][ci[c][k]]);
-        cs[c][k] += (v - cs[c][k]) * 0.6f;
+        cs[c][k] += (v - cs[c][k]) * damp;
         comb[c][k][ci[c][k]] = TO16(x + cs[c][k] * fb);
         if (++ci[c][k] >= CL[c][k]) ci[c][k] = 0;
         y += v;
@@ -156,78 +222,115 @@ static float brk_at(float p)
     return ((float)brk_pcm[i] * (1.0f - f) + (float)brk_pcm[(i + 1u) % len] * f) / 32768.0f;
 }
 
-static int32_t cur_step = -1, cur_aud = -1;
+/* a place to read in the break, and how loud */
+typedef struct { float pos, gain; } rd_t;
 
-/* un frame stereo a 22050 Hz */
+/* x samples into a piece of "length" samples that starts at "start". The break always plays at its own speed, so
+ * the tempo never changes the pitch: a slower tempo leaves a gap, filled by rocking on the piece's end while it
+ * fades; a faster one cuts the piece short. */
+static rd_t piece(float start, float length, float x)
+{
+    rd_t r = {start + x, 1.0f};
+    if (x >= length) {
+        float d = x - length, w = length * 0.5f > 441.0f ? 441.0f : length * 0.5f;
+        float q = d - (float)(int)(d / (2.0f * w)) * 2.0f * w;
+        r.pos = start + (q < w ? length - q : length - 2.0f * w + q);
+        r.gain = fm_clampf(1.0f - d / length, 0.0f, 1.0f);
+    }
+    return r;
+}
+
+static float read_at(rd_t r, int reverse, float cell)
+{
+    if (reverse) {                           /* backwards inside its own slice */
+        float base = (float)(uint32_t)(r.pos / cell) * cell;
+        r.pos = base + cell - 1.0f - (r.pos - base);
+    }
+    return brk_at(r.pos) * r.gain;
+}
+
+static float break_frame(uint32_t fx, float spb)
+{
+    uint32_t len = brk_len, n16 = brk_steps(len);
+    float cell = (float)len / 16.0f, src = (float)len / (float)n16;       /* one key's slice; one sixteenth */
+    uint32_t step = (uint32_t)(song >> 32) % n16;
+    float x = (float)(uint32_t)(song >> 8 & 0xFFFFFFu) / 16777216.0f * spb;
+    float pos = (float)step * src + (x < src ? x : src);
+    int rev = (fx >> BK_REV) & 1u;
+
+    if (st.slice != was_slice) { was_slice = st.slice; held_pos = 0.0f; }
+    if (fx != was_fx) {
+        was_fx = fx;
+        roll_start = (uint32_t)(pos / cell) * (uint32_t)cell;
+        held_pos = 0.0f;
+        tape = 1.0f;
+    }
+    float roll = 0.0f;                       /* roll length in sixteenths; the source piece has the same share */
+    if (fx & 1u << BK_R8) roll = 2.0f;
+    if (fx & 1u << BK_R16) roll = 1.0f;
+    if (fx & 1u << BK_R32) roll = 0.5f;
+    if (fx & 1u << BK_FRZ) roll = 0.25f;
+    float start = st.slice >= 0 ? (float)st.slice * cell : (float)roll_start, b;
+
+    if (roll > 0.0f || st.slice >= 0) {
+        float out, lsrc, ratio = 1.0f;
+        if (roll > 0.0f) {
+            out = spb * roll;
+            lsrc = cell * roll * 0.5f;
+        } else {
+            out = spb * (float)n16 / 16.0f * (float)st.slen * 0.5f;
+            lsrc = cell * (float)st.slen * 0.5f;
+        }
+        if (st.slice >= 0) ratio = fm_exp2f((float)st.spitch / 12.0f);
+        while (held_pos >= out) held_pos -= out;
+        b = read_at(piece(start, lsrc, held_pos * ratio), rev, cell) * fm_clampf(held_pos / 32.0f, 0.0f, 1.0f);
+        held_pos += 1.0f;
+    } else if (fx & (1u << BK_HLF | 1u << BK_STOP)) {       /* tape effects: here the pitch does drop */
+        if (fx & 1u << BK_STOP) tape *= 0.99985f;
+        rd_t r = {(float)roll_start + held_pos, fx & 1u << BK_STOP ? tape : 1.0f};
+        held_pos += (fx & 1u << BK_HLF ? 0.5f : 1.0f) * tape;
+        b = read_at(r, rev, cell);
+    } else {
+        b = read_at(piece((float)step * src, src, x), rev, cell);
+        if (x < 64.0f) {                     /* crossfade from the previous sixteenth */
+            float w = x / 64.0f;
+            uint32_t prev = (step + n16 - 1u) % n16;
+            b = b * w + read_at(piece((float)prev * src, src, spb + x), rev, cell) * (1.0f - w);
+        }
+    }
+    if (fx & 1u << BK_GATE) {
+        float ph = (float)((uint32_t)song >> 7) / 16777216.0f;   /* phase of half a sixteenth */
+        if (ph > 0.5f) b = 0.0f;
+    }
+    return b;
+}
+
+static int32_t cur_chord = -1;
+static float free16;                         /* the effects' clock while stopped */
+
+/* one stereo frame at 22050 Hz */
 static void engine_frame(float *outl, float *outr)
 {
-    uint32_t fx = st.fx, len = brk_len;
-    float spb = SR * 15.0f / st.bpm;               /* campioni per sedicesimo */
-    float slice = (float)len / 16.0f, b = 0.0f;
-    if (st.restart) { st.restart = 0; song = 0; cur_step = -1; }
-    if (st.playing) {
-        int32_t bar = (int32_t)(uint32_t)(song >> 36);
-        int32_t step = (bar / 2) % NSTEPS;         /* ogni casella: 2 battute */
-        if (step != cur_step && st.audition < 0) { cur_step = step; chord_on(st.prog[step]); }
+    if (st.restart) { st.restart = 0; song = 0; cur_chord = -1; }
+    brk_decode(8u);
+    float spb = SR * 15.0f / st.bpm;               /* samples per sixteenth */
+
+    int32_t want = st.audition, tag = want;        /* the chord that should sound */
+    if (want < 0 && st.playing) {
+        const scene_t *sc = &scene[st.scn];
+        int32_t step = (int32_t)(uint32_t)(song >> 37) % NSTEPS;      /* each step: 2 bars */
+        if (sc->prog[step] >= 0) want = sc->prog[step] | (int32_t)sc->type[step] << 8;
+        tag = want < 0 ? -1 : want | (step + 1) << 16;
     }
-    if (st.audition != cur_aud) {
-        cur_aud = st.audition;
-        if (cur_aud >= 0) chord_on(cur_aud);
-        else cur_step = -1;
-        if (cur_aud < 0 && !st.playing) chord_on(-1);
-    }
-    if (st.playing || st.slice >= 0) {
-        /* posizione "dritta": 32 sedicesimi = tutto il break */
-        uint32_t n16 = len < 44100u ? 16u : 32u;   /* sotto i 2 s e' un loop di una battuta */
-        float at = (float)(uint32_t)((song & (((uint64_t)n16 << 32) - 1u)) >> 16) / 65536.0f;
-        float pos = at / (float)n16 * (float)len;
-        float rate = (float)len / ((float)n16 * spb);
-        if (st.slice != was_slice) { was_slice = st.slice; held_pos = 0.0f; }
-        if (fx != was_fx) { was_fx = fx; roll_start = (uint32_t)(pos / slice) * (uint32_t)slice; held_pos = 0.0f; }
-        if (st.slice >= 0) {
-            float ll = slice * (float)st.slen * 0.5f;
-            pos = (float)st.slice * slice + held_pos;
-            held_pos += rate * fm_exp2f((float)st.spitch / 12.0f);
-            if (held_pos >= ll * 2.0f) held_pos = 0.0f;
-        }
-        float ll = 0.0f;
-        if (fx & 1u << FX_R8) ll = slice;
-        if (fx & 1u << FX_R16) ll = slice / 2.0f;
-        if (fx & 1u << FX_R32) ll = slice / 4.0f;
-        if (fx & 1u << FX_FRZ) ll = slice / 8.0f;
-        if (ll > 0.0f) {
-            pos = (float)(st.slice >= 0 ? (uint32_t)st.slice * (uint32_t)slice : roll_start) + held_pos;
-            if (st.slice < 0) held_pos += rate;
-            else held_pos += 0.0f;
-            while (held_pos >= ll) held_pos -= ll;
-        }
-        if (fx & 1u << FX_HLF) { held_pos += st.slice < 0 && ll == 0.0f ? rate * 0.5f : 0.0f; if (ll == 0.0f && st.slice < 0) pos = (float)roll_start + held_pos; }
-        if (fx & 1u << FX_REV) {
-            float base = (float)(uint32_t)(pos / slice) * slice;
-            pos = base + slice - 1.0f - (pos - base);
-        }
-        if (fx & 1u << FX_STOP) {                  /* il disco che si ferma */
-            tape *= 0.99985f;
-            held_pos += st.slice < 0 && ll == 0.0f ? rate * tape : 0.0f;
-            if (st.slice < 0 && ll == 0.0f) pos = (float)roll_start + held_pos;
-        } else
-            tape = 1.0f;
-        b = brk_at(pos) * ((fx & 1u << FX_STOP) ? tape : 1.0f);
-        if (fx & 1u << FX_GATE) {
-            float ph = (float)((uint32_t)song >> 7) / 16777216.0f;   /* fase di mezzo sedicesimo */
-            if (ph > 0.5f) b = 0.0f;
-        }
-    }
+    if (tag != cur_chord) { cur_chord = tag; chord_on(want); }
+
+    float b = 0.0f;
+    if (st.playing || st.slice >= 0) b = break_frame(st.fx, spb);
     lp1 += (b - lp1) * 0.12f;
     hp1 += (b - hp1) * 0.3f;
-    if (fx & 1u << FX_LPF) b = lp1;
-    if (fx & 1u << FX_HPF) b -= hp1;
-    uint32_t dly = (uint32_t)(spb * 3.0f);
-    if (dly > 8191u) dly = 8191u;
-    float e = FROM16(echo[(ei - dly) & 8191u]);
-    echo[ei & 8191u] = TO16(((fx & 1u << FX_ECHO) ? b : 0.0f) + e * 0.55f);
-    ei++;
-    b = (b + e * 0.7f) * (float)st.brk_vol * 0.009f;
+    if (st.fx & 1u << BK_LPF) b = lp1;
+    if (st.fx & 1u << BK_HPF) b -= hp1;
+    b *= (float)st.brk_vol * 0.009f;
 
     float pl = 0.0f, pr = 0.0f;
     for (int i = 0; i < NVOICES; i++) {
@@ -249,19 +352,55 @@ static void engine_frame(float *outl, float *outr)
     float g = (float)st.pad_vol * 0.0011f * duck;
     pl = fl * g;
     pr = fr * g;
-    float fb = 0.70f + 0.0026f * (float)st.space, wet = 0.012f * (float)st.space;
-    float wl = reverb(0, pl + b * 0.08f, fb), wr = reverb(1, pr + b * 0.08f, fb);
-    float l = b + pl + wl * wet, r = b + pr + wr * wet;
-    if (st.grain > 0) {                            /* meno bit: la grana */
-        float q = 2048.0f - 19.0f * (float)st.grain;
-        l = (float)(int32_t)(l * q) / q;
-        r = (float)(int32_t)(r * q) / q;
+
+    float t16;
+    if (st.playing)
+        t16 = (float)((uint32_t)(song >> 32) & 15u) + (float)(uint32_t)(song >> 8 & 0xFFFFFFu) / 16777216.0f;
+    else {
+        free16 += 1.0f / spb;
+        if (free16 >= 16.0f) free16 -= 16.0f;
+        t16 = free16;
     }
+    fx_ramp();
+    float bl = b, br = b;
+    fx_process(T_BREAK, &bl, &br, t16, spb);
+    fx_process(T_PAD, &pl, &pr, t16, spb);
+
+    /* delay: dotted eighth */
+    uint32_t dly = (uint32_t)(spb * 3.0f);
+    if (dly > 8191u) dly = 8191u;
+    float e = FROM16(echo[(ei - dly) & 8191u]);
+    float in = (st.fx & 1u << BK_ECHO ? 0.5f * (bl + br) : 0.0f) +
+               0.5f * ((bl + br) * fx_dl[T_BREAK] + (pl + pr) * fx_dl[T_PAD]);
+    echo[ei & 8191u] = TO16(in + e * 0.5f);
+    ei++;
+
+    /* reverb; FREEZE holds the tail and lets nothing new in from the frozen part */
+    float zb = fxg[T_BREAK][FX_FREEZE], zp = fxg[T_PAD][FX_FREEZE], frz = zb > zp ? zb : zp;
+    float rk = fxg[T_BREAK][FX_REVERB] > fxg[T_PAD][FX_REVERB] ? fxg[T_BREAK][FX_REVERB] : fxg[T_PAD][FX_REVERB];
+    float fb = 0.70f + 0.0026f * (float)st.space, wet = 0.012f * (float)st.space, damp = 0.6f;
+    if (wet < 0.5f * rk) wet = 0.5f * rk;
+    if (wet < 0.6f * frz) wet = 0.6f * frz;
+    fb += (0.999f - fb) * frz;
+    damp += (1.0f - damp) * frz;
+    static uint32_t caught[NT];              /* FREEZE first takes in two sixteenths, loud, then closes */
+    float sb = 0.08f * fx_rv[T_BREAK] + 0.3f * fxg[T_BREAK][FX_REVERB], sp = fx_rv[T_PAD];
+    if (!(fx_mask[T_BREAK] & 1u << FX_FREEZE)) caught[T_BREAK] = 0;
+    else if (caught[T_BREAK] < (uint32_t)(2.0f * spb)) { caught[T_BREAK]++; sb = 0.4f; }
+    else sb *= 1.0f - zb;
+    if (!(fx_mask[T_PAD] & 1u << FX_FREEZE)) caught[T_PAD] = 0;
+    else if (caught[T_PAD] < (uint32_t)(2.0f * spb)) caught[T_PAD]++;
+    else sp *= 1.0f - zp;
+    float wl = reverb(0, pl * sp + bl * sb, fb, damp), wr = reverb(1, pr * sp + br * sb, fb, damp);
+    float l = bl + pl + e * 0.7f + wl * wet, r = br + pr + e * 0.7f + wr * wet;
     *outl = l / (1.0f + 0.25f * fm_fabsf(l));
     *outr = r / (1.0f + 0.25f * fm_fabsf(r));
     if (st.playing) {
         uint32_t before = (uint32_t)(song >> 37);
         song += (uint32_t)(4294967296.0f / spb);
-        if ((uint32_t)(song >> 37) != before && st.brk_next != st.brk) brk_load(st.brk_next);
+        if ((uint32_t)(song >> 37) != before && st.scn_next != st.scn) {
+            scene_enter(st.scn_next, 0);
+            song = 0;
+        }
     }
 }

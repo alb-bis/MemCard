@@ -1,5 +1,5 @@
-"""Bozza sonora di MemCard (al computer, non sull'FM-1). Uso: python3 sketch/demo.py -> build/demo.wav
-Servono ffmpeg, numpy, scipy."""
+"""MemCard audio sketch (on the computer, not on the FM-1). Usage: python3 sketch/demo.py -> build/demo.wav
+Needs ffmpeg, numpy, scipy."""
 import numpy as np,subprocess
 from scipy.signal import butter,sosfilt,fftconvolve
 from scipy.io import wavfile
@@ -43,7 +43,7 @@ for k in range(8):
         for j,(beat,i) in enumerate([(1.5,4),(3,2),(5.5,3)]):
             s=play(cf,2**((ch[i]-59)/12),int(1.3*sr),False);s=s*env(len(s),.01,.6)*.16
             add(bell,at+beat*bar/4,s,(1,.3) if j%2 else (.3,1))
-# beat: 2 battute per loop; il 175 rallentato a 170
+# beat: 2 bars per loop; the 175 one slowed down to 170
 hp=butter(2,60,'highpass',fs=sr,output='sos')
 for k in range(2,8):
     x=b1 if k<5 else b2
@@ -60,4 +60,4 @@ env_d=sosfilt(butter(1,12,fs=sr,output="sos"),abs(dr[:,0]));duck=1-.45*np.clip(e
 m=verb(pad,3.5,.7)+verb(bell,3,1)+verb(dr,1.2,.12)+sub[:,None]
 m=m/abs(m).max()*.9*env(N,.05,3)[:,None]
 (ROOT/'build').mkdir(exist_ok=True);wavfile.write(ROOT/'build'/'demo.wav',sr,(m*32767).astype(np.int16))
-print('KB campioni',size/1024,'s',N/sr)
+print('KB of samples',size/1024,'s',N/sr)

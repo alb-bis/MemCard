@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* MemCard: la metà dell'app del contratto con fm1-base */
+/* MemCard: the app's half of the contract with fm1-base */
 #pragma once
 #include <stdint.h>
 #include "plat.h"
@@ -19,7 +19,7 @@ void app_frame(void);
 void app_input_only(void);
 void app_say(const char *a, const char *b);
 
-#define APP_FILES                        /* i 6 slot dei break dell'utente */
+#define APP_FILES                        /* the 6 user break slots */
 int app_file_busy(void);
 int app_file(uint32_t i, plat_file_info_t *f);
 int app_file_read(uint32_t i, uint32_t off, void *dst, uint32_t n);

@@ -1,36 +1,40 @@
-# giro di pad + break, poi slice ed effetti. Uso: app/build/host/MEMCARD_host app/tests/demo.txt CARTELLA
+# Pads, breaks, scenes, FX. Usage: app/build/host/memcard_host app/tests/demo.txt OUTPUT_FOLDER
 wait 500
-shot home.png
+shot break.png
 wav demo.wav
 tap PLAY
-wait 5650
-shot home2.png
+wait 3000
 key w4 down
 wait 700
 key w4 up
-wait 700
-key w10 down
-wait 700
-key w10 up
 key b0 down
 wait 700
 key b0 up
-wait 700
-key b3 down
-wait 700
-key b3 up
-wait 700
-key b6 down
-wait 1000
-key b6 up
-wait 700
-key b10 down
-wait 700
-key b10 up
-wait 2000
 turn ALGO 1
-wait 5000
-tap SEQ
-wait 1500
+wait 300
+key w2 down
+wait 600
 shot pad.png
+turn SELECT 3
+wait 800
+shot pad-type.png
+key w2 up
+tap SEQ
+wait 500
+shot seq.png
+tap FX
+tapkey b0
+wait 800
+shot fx.png
+tapkey 26
+tap GLO
+wait 2200
+shot glo.png
+tap HOME
+turn PRESET 1
+wait 6000
+shot scene2.png
+turn K4 -40
+wait 3000
+shot slow.png
 wavstop

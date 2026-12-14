@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Campioni mono 22050 Hz (-1..1) -> file .mcb di MemCard: "MCB1", numero di campioni, IMA ADPCM
+// Mono 22050 Hz samples (-1..1) -> MemCard .mcb file: "MCB1", sample count, IMA ADPCM
 export const RATE = 22050, MAX = (0x9000 - 8) * 2;
 const STEP = [7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,
   230,253,279,307,337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,2272,2499,
@@ -9,7 +9,7 @@ const IDX = [-1,-1,-1,-1,2,4,6,8];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 export function encodeMcb(x) {
-  if (x.length < 16 || x.length > MAX) throw new Error("durata fuori misura");
+  if (x.length < 16 || x.length > MAX) throw new Error("length out of range");
   let peak = 0;
   for (const v of x) peak = Math.max(peak, Math.abs(v));
   const gain = peak ? 29000 / peak : 0;

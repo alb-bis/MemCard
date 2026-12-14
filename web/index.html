@@ -1,38 +1,38 @@
 <!doctype html>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<html lang="it">
+<html lang="en">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MemCard: i tuoi break</title>
+<title>MemCard: your breaks</title>
 <style>
 body { font: 16px system-ui, sans-serif; max-width: 34em; margin: 2em auto; padding: 0 1em; background: #15102b; color: #e8e4fa }
 label, button, select, input { font: inherit } p { line-height: 1.5 } button { padding: .4em 1em }
-#stato { color: #ffaa78; min-height: 3em }
+#status { color: #ffaa78; min-height: 3em }
 </style>
-<h1>I tuoi break su MemCard</h1>
-<p>Collega l'FM-1 con il cavo USB, ferma la riproduzione e usa Chrome o Edge. Carica solo suoni che hai il diritto di usare.</p>
+<h1>Your breaks on MemCard</h1>
+<p>Connect the FM-1 with a USB cable, stop playback and use Chrome or Edge. Only load sounds you have the right to use.</p>
 <p><label>Loop (WAV, MP3…) <input type="file" id="file" accept="audio/*"></label></p>
 <p><label>Slot <select id="slot"><option>1<option>2<option>3<option>4<option>5<option>6</select></label></p>
-<p>Il loop deve essere già tagliato preciso, di 1 o 2 battute, e durare al massimo 3,3 secondi.</p>
-<p><button id="invia">Carica sull'FM-1</button> <button id="cancella">Svuota lo slot</button></p>
-<p id="stato"></p>
+<p>The loop must already be trimmed exactly, 1 or 2 bars long, and last 3.3 seconds at most.</p>
+<p><button id="send">Load onto the FM-1</button> <button id="clear">Empty the slot</button></p>
+<p id="status"></p>
 <script type="module">
 import { Companion, findCompanions } from "./companion.js";
 import { encodeMcb, RATE, MAX } from "./mcb.js";
 
 const $ = (id) => document.getElementById(id);
-const say = (t) => { $("stato").textContent = t; };
+const say = (t) => { $("status").textContent = t; };
 
 async function device() {
-  if (!navigator.requestMIDIAccess) throw new Error("questo browser non ha Web MIDI: usa Chrome o Edge");
+  if (!navigator.requestMIDIAccess) throw new Error("this browser has no Web MIDI: use Chrome or Edge");
   const access = await navigator.requestMIDIAccess({ sysex: true });
   const found = (await findCompanions(access)).find((f) => f.hello.name === "MEMCARD");
-  if (!found) throw new Error("non trovo un FM-1 con MemCard");
+  if (!found) throw new Error("no FM-1 with MemCard found");
   return new Companion(found.input, found.output);
 }
 
 async function mono(file) {
   const ctx = new OfflineAudioContext(1, 1, RATE);
-  const buf = await ctx.decodeAudioData(await file.arrayBuffer());   // già ricampionato a RATE
+  const buf = await ctx.decodeAudioData(await file.arrayBuffer());   // already resampled to RATE
   const x = new Float32Array(buf.length);
   for (let c = 0; c < buf.numberOfChannels; c++)
     buf.getChannelData(c).forEach((v, i) => { x[i] += v / buf.numberOfChannels; });
@@ -41,28 +41,28 @@ async function mono(file) {
 
 async function run(job) {
   let fm1;
-  $("invia").disabled = $("cancella").disabled = true;
+  $("send").disabled = $("clear").disabled = true;
   try { await job(async () => (fm1 = await device())); }
-  catch (e) { say("Errore: " + e.message); }
-  finally { fm1?.close(); $("invia").disabled = $("cancella").disabled = false; }
+  catch (e) { say("Error: " + e.message); }
+  finally { fm1?.close(); $("send").disabled = $("clear").disabled = false; }
 }
 
 const index = async (fm1, n) => (await fm1.files()).find((f) => f.name === "USER " + n).index;
 
-$("invia").onclick = () => run(async (open) => {
+$("send").onclick = () => run(async (open) => {
   const file = $("file").files[0];
-  if (!file) throw new Error("scegli un file");
+  if (!file) throw new Error("choose a file");
   const x = await mono(file);
-  if (x.length > MAX) throw new Error(`il loop dura ${(x.length / RATE).toFixed(1)} s, il massimo è ${(MAX / RATE).toFixed(1)} s`);
+  if (x.length > MAX) throw new Error(`the loop lasts ${(x.length / RATE).toFixed(1)} s, the maximum is ${(MAX / RATE).toFixed(1)} s`);
   const data = encodeMcb(x), n = $("slot").value, fm1 = await open();
-  await fm1.write(await index(fm1, n), data, (a, b) => say(`Carico… ${Math.round(100 * a / b)}%`));
-  say(`Fatto: USER ${n}. Sull'FM-1 sceglilo con ALGORITHM.`);
+  await fm1.write(await index(fm1, n), data, (a, b) => say(`Loading… ${Math.round(100 * a / b)}%`));
+  say(`Done: USER ${n}. On the FM-1 pick its scene with PRESETS.`);
 });
 
-$("cancella").onclick = () => run(async (open) => {
+$("clear").onclick = () => run(async (open) => {
   const n = $("slot").value, fm1 = await open();
   await fm1.remove(await index(fm1, n));
-  say(`USER ${n} è vuoto.`);
+  say(`USER ${n} is empty.`);
 });
 </script>
 </html>
