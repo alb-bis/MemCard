@@ -1,6 +1,6 @@
 # MemCard
 
-Version **0.8.2** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+Version **0.9** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
@@ -21,11 +21,13 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | Key lights | BREAK, while playing: the white key of the slice sounding |
 | PRESETS | BREAK: scene. PAD: pad sound (Cloud, Moss, Lagoon, Breeze, Ocean, Mist, Dune, Cascade, Moon, Meadow, Snow, River, Rain) |
 | PLAY | Start and stop |
-| REC | Record what you play (slices, chords, voices) into a 2-bar loop; again stops recording; SEL + REC empties it. PLAY replays it |
+| REC | Counts one bar in on the gems, then records what you play into a 2-bar loop; again stops. SEL + REC undoes the last take, once more empties the loop |
+| ARP | HOLD: a chord stays on after its key, also while you go to BREAK; its own key, or ARP again, lets it go |
 | OCT - / + | Pad octave, -1 to +1 |
 | ALGORITHM | Break variations: 0 = as recorded; higher takes more pieces, from farther away and plays some backwards |
 | BREAK: white keys | 16 slices; while holding one, for that key: K1 length, K2 pitch, K3 mode (loop, ping-pong, reverse, one shot), K4 decay |
-| BREAK and PAD: black keys | Effects and voices (one-shots); SEL + first two: FX 49, FX 53 |
+| Screen | The slice sounding is lit in the wave; the card lights on the beat; each break has its planet and sky; a padlock shows HOLD |
+| BREAK and PAD: black keys | Effects and voices (one-shots); SEL + first two: FX 49, FX 53 | A second press stops a sound |
 | K1-K4 | Break level, pad level, space, BPM |
 | PAD: white keys | Play the chord of the key's own note (Bb on the B key: D minor) |
 | PAD: SELECT | Chord type: m7 (the start), M7, m9, M9, 7, 9, sus2, sus4, add9, m11, 6, m, maj |

@@ -472,28 +472,43 @@ static float break_frame(float spb)
 static int32_t cur_chord = -1;
 /* ---- one-shots: effects and voices ---- */
 #define NSHOTV 3
-static struct { const uint8_t *d; uint32_t n; adpcm_t ad; float a, b; uint8_t odd; } sh[NSHOTV];
+static struct { const uint8_t *d; uint32_t n; adpcm_t ad; float a, b, g, fade; uint8_t odd; } sh[NSHOTV];
 static uint32_t sh_next;
+#define SHOT_LOOP 64                             /* on st.shot: the REC loop asks, so it never stops a sound */
+static int shot_voice(int i)                     /* the voice sounding this one-shot, or -1 */
+{
+    for (int k = 0; k < NSHOTV; k++)
+        if (sh[k].d == SHOTS[i].d && sh[k].fade == 0.0f) return k;
+    return -1;
+}
 static float shots_frame(void)
 {
     float out = 0.0f;
-    if (st.shot >= 0) {                          /* the same sound restarts, another takes the oldest voice */
-        uint32_t i = 0;
-        while (i < NSHOTV && sh[i].d != SHOTS[st.shot].d) i++;
-        if (i == NSHOTV) i = sh_next++ % NSHOTV;
-        sh[i].d = SHOTS[st.shot].d; sh[i].n = SHOTS[st.shot].len;
-        sh[i].ad = (adpcm_t){0, 0, 0}; sh[i].a = sh[i].b = 0.0f; sh[i].odd = 0;
+    if (st.shot >= 0) {                          /* by hand a second press stops it; the loop starts it again */
+        int k = st.shot & (SHOT_LOOP - 1), at = shot_voice(k);
+        if (at >= 0 && !(st.shot & SHOT_LOOP))
+            sh[at].fade = 1.0f / 256.0f;         /* about ten milliseconds, or it clicks */
+        else {
+            uint32_t i = at >= 0 ? (uint32_t)at : NSHOTV;
+            for (uint32_t j = 0; i == NSHOTV && j < NSHOTV; j++)
+                if (!sh[j].d) i = j;
+            if (i == NSHOTV) i = sh_next++ % NSHOTV;
+            sh[i].d = SHOTS[k].d; sh[i].n = SHOTS[k].len;
+            sh[i].ad = (adpcm_t){0, 0, 0}; sh[i].a = sh[i].b = 0.0f; sh[i].odd = 0;
+            sh[i].g = 1.0f; sh[i].fade = 0.0f;
+        }
         st.shot = -1;
     }
     for (int i = 0; i < NSHOTV; i++) {
         if (!sh[i].d) continue;
+        if (sh[i].fade > 0.0f && (sh[i].g -= sh[i].fade) <= 0.0f) { sh[i].d = 0; continue; }
         if ((sh[i].odd ^= 1u)) {                 /* 11025 Hz: a new sample every other frame */
             if (sh[i].ad.pos >= sh[i].n) { sh[i].d = 0; continue; }
             sh[i].a = sh[i].b;
             sh[i].b = (float)ad_next(&sh[i].ad, sh[i].d) / 32768.0f;
-            out += 0.5f * (sh[i].a + sh[i].b);
+            out += 0.5f * (sh[i].a + sh[i].b) * sh[i].g;
         } else
-            out += sh[i].b;
+            out += sh[i].b * sh[i].g;
     }
     return out;
 }
@@ -523,12 +538,31 @@ static void eq_process(int i, float *l, float *r)
     }
 }
 
+/* REC counts one bar in (rec_arm), and each take can be undone */
+static volatile uint8_t rec_arm, undo_ok;
+static int32_t arm_bar = -1;                     /* the bar REC was pressed in; -1: not seen yet */
+static __typeof__(loop[0]) undo_loop[NLOOP];
+static uint32_t undo_n;
+static void rec_frame(void)
+{
+    if (!rec_arm) return;
+    int32_t bar = (int32_t)(uint32_t)(song >> 36);
+    if (arm_bar < 0) arm_bar = bar;
+    else if (bar != arm_bar) {
+        for (int i = 0; i < NLOOP; i++) undo_loop[i] = loop[i];
+        undo_n = loop_n;
+        undo_ok = 1;
+        rec_arm = 0;
+        st.rec = 1;
+    }
+}
+
 /* once a frame, while playing: write what is held, and play what the loop has on a new sixteenth. A one-shot goes
  * to the nearest sixteenth; chords and slices to the one they are held in. */
 static void loop_frame(void)
 {
     uint32_t i = (uint32_t)(song >> 32) % NLOOP;
-    if (st.shot >= 0 && st.rec) {
+    if (st.shot >= 0 && st.rec && shot_voice(st.shot) < 0) {   /* a press that stops is not recorded */
         uint32_t near = i;
         if ((uint32_t)song >= 0x80000000u) { near = (i + 1u) % NLOOP; loop_skip = (int32_t)near; }
         loop[near].shot = st.shot;
@@ -537,7 +571,7 @@ static void loop_frame(void)
     if ((int32_t)i != loop_at) {
         loop_at = (int32_t)i;
         if (loop_skip == (int32_t)i) loop_skip = -1;          /* just played by hand */
-        else if (loop[i].shot >= 0 && st.shot < 0) st.shot = loop[i].shot;
+        else if (loop[i].shot >= 0 && st.shot < 0) st.shot = (int8_t)(loop[i].shot | SHOT_LOOP);
     }
     if (st.rec && st.slice >= 0) { loop[i].slice = st.slice; loop_n++; }
     if (st.rec && st.audition >= 0) { loop[i].chord = (int16_t)st.audition; loop_n++; }
@@ -589,7 +623,7 @@ static float intro_frame(void)
 static void engine_frame(float *outl, float *outr)
 {
     if (st.restart) { st.restart = 0; song = 0; cur_chord = -1; brk_off = 0; resume_from = -1; was_slice = -1; loop_at = loop_skip = -1; }
-    if (st.playing) loop_frame();
+    if (st.playing) { rec_frame(); loop_frame(); }
     brk_decode(8u);
     float spb = SR * 15.0f / st.bpm;               /* samples per sixteenth */
 

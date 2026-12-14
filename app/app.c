@@ -22,7 +22,7 @@ static const char *brk_name(uint32_t i)
 }
 
 static struct {
-    uint8_t page, home, cursor, fx_to, eq_to, help;
+    uint8_t page, home, cursor, fx_to, eq_to, help, hold;
     uint32_t keys, btn, msg_until, last_draw;
     uint32_t fx_lat[NT], fx_held, fx_before, fx_t[NFX];
     uint32_t cpu_peak, cpu_next, peak_at;
@@ -51,7 +51,7 @@ void app_init(void)
     waves_init();
 }
 
-void app_panic(void) { st.playing = 0; st.seq_on = 0; st.audition = -1; st.rec = 0; st.shot = -1; loop_slice = -1; for (int i = 0; i < NVOICES; i++) vo[i].on = 0; }
+void app_panic(void) { rec_arm = 0; st.playing = 0; st.seq_on = 0; st.audition = -1; st.rec = 0; st.shot = -1; loop_slice = -1; for (int i = 0; i < NVOICES; i++) vo[i].on = 0; }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
@@ -226,13 +226,29 @@ static const char *const MODE[NKMODE] = {"LOOP", "PING-PONG", "REVERSE", "ONE SH
 static struct { uint8_t kind, sel; uint32_t until; } mn;
 static void menu_open(uint8_t kind, uint32_t sel) { mn.kind = kind; mn.sel = (uint8_t)sel; mn.until = plat_ms() + MENU_MS; ui.msg_until = 0; }
 
+static uint32_t wipe_t0;                     /* BREAK <-> PAD: the new page comes through shrinking squares */
+#define WIPE_MS 700u
+static void wipe(int32_t oy, int32_t h)      /* over a canvas that sits at row oy */
+{
+    int32_t t = (int32_t)(plat_ms() - wipe_t0);
+    if (!wipe_t0 || t >= (int32_t)WIPE_MS) return;
+    int32_t q = t * (15 + 14 + 8) / (int32_t)WIPE_MS;          /* the sweep, from the top left */
+    for (int32_t by = oy / 16; by * 16 < oy + h; by++)
+        for (int32_t bx = 0; bx < 15; bx++) {
+            int32_t s = clamp(16 - (q - bx - by) * 2, 0, 16);
+            if (s) cv_rect(bx * 16 + (16 - s) / 2, by * 16 - oy + (16 - s) / 2, s, s, C_BLACK);
+        }
+}
+
 static void page(uint8_t p)                  /* keys already down do not count as new on the next page */
 {
     if (ui.page == p) return;
+    if ((p == PG_BREAK && ui.page == PG_PAD) || (p == PG_PAD && ui.page == PG_BREAK)) wipe_t0 = plat_ms() | 1u;
     ui.page = p;
     mn.kind = MN_NONE;
     if (p == PG_BREAK || p == PG_PAD) ui.home = p;
-    st.slice = -1; st.audition = -1;
+    st.slice = -1;
+    if (!ui.hold) st.audition = -1;
     if (p == PG_FX) ui.fx_to = ui.home == PG_PAD ? T_PAD : T_BREAK;   /* open on what you were playing */
     if (p == PG_EQ) ui.eq_to = ui.home == PG_PAD ? T_PAD : T_BREAK;
     ui.fx_held = 0;
@@ -267,16 +283,32 @@ static void input(void)
         cur_chord = -1;                                  /* what is sounding moves too */
         app_say("OCTAVE", st.oct > 0 ? "+1" : st.oct < 0 ? "-1" : "0");
     }
-    if ((down & 1u << B_REC) && ui.page != PG_SEQ) {     /* REC: the loop on / off; SEL + REC empties it */
+    if ((down & 1u << B_REC) && ui.page != PG_SEQ) {     /* REC: the loop on / off. SEL + REC undoes, then empties */
         if (btn >> B_SEL & 1u) {
-            st.rec = 0;
-            loop_clear();
-            app_say("LOOP CLEARED", "");
+            st.rec = rec_arm = 0;
+            if (undo_ok) {
+                for (int i = 0; i < NLOOP; i++) loop[i] = undo_loop[i];
+                loop_n = undo_n;
+                undo_ok = 0;
+                app_say("TAKE UNDONE", "");
+            } else {
+                loop_clear();
+                app_say("LOOP CLEARED", "");
+            }
+        } else if (st.rec || rec_arm) {
+            st.rec = rec_arm = 0;
+            app_say("REC OFF", "");
         } else {
-            st.rec = !st.rec;
-            if (st.rec && !st.playing) { st.restart = 1; st.playing = 1; }
-            app_say(st.rec ? "REC ON" : "REC OFF", "");
+            arm_bar = -1;
+            if (!st.playing) { st.restart = 1; st.playing = 1; }
+            rec_arm = 1;
+            ui.msg_until = 0;
         }
+    }
+    if (down & 1u << B_ARP) {                /* HOLD: a chord stays on after its key */
+        ui.hold = !ui.hold;
+        if (!ui.hold) st.audition = -1;
+        app_say(ui.hold ? "HOLD ON" : "HOLD OFF", "");
     }
     if (down & 1u << B_HOME)                 /* BREAK <-> PAD; from another page, back to the last of the two */
         page(ui.page == PG_BREAK ? PG_PAD : ui.page == PG_PAD ? PG_BREAK : ui.home);
@@ -328,12 +360,16 @@ static void input(void)
                 else {
                     int32_t type = sc->ltype, deg = k + 2;   /* the first white key is F: each plays its own note */
                     if (ui.page == PG_SEQ) { sc->prog[ui.cursor] = (int8_t)deg; sc->type[ui.cursor] = (uint8_t)type; }
-                    st.audition = deg | type << 8;
-                    say_chord(deg, type);
+                    if (ui.hold && st.audition == (deg | type << 8) && ui.page != PG_SEQ)
+                        st.audition = -1;                    /* the held chord's own key lets it go */
+                    else {
+                        st.audition = deg | type << 8;
+                        say_chord(deg, type);
+                    }
                 }
             } else if (!(keys & bit) && (ui.keys & bit)) {
                 if (st.slice == k) st.slice = -1;
-                if (st.audition >= 0 && (st.audition & 255) == k + 2) st.audition = -1;
+                if (!ui.hold && st.audition >= 0 && (st.audition & 255) == k + 2) st.audition = -1;
             }
         }
         if (plays) {                                         /* black keys: our effects and voices */
@@ -420,7 +456,8 @@ static void input(void)
             if (eq_v[i][k] != 50) lit |= 1u << B_EDIT;
     if (ui.page == PG_ENV) lit |= 1u << B_ENV;
     if (ui.page == PG_LFO) lit |= 1u << B_LFO;
-    if (st.rec) lit |= 1u << B_REC;
+    if (st.rec || (rec_arm && plat_ms() % 300u < 150u)) lit |= 1u << B_REC;
+    if (ui.hold) lit |= 1u << B_ARP;
     if (st.oct < 0) lit |= 1u << B_OCTDN;
     if (st.oct > 0) lit |= 1u << B_OCTUP;
     if (ui.page == PG_BREAK && st.playing) klit |= 1u << WK[brk_key];     /* the break runs along the keys */
@@ -449,6 +486,8 @@ static void draw_break_wave(void)            /* the 16 slices */
     uint32_t len = brk_len;
     int32_t now = st.slice >= 0 ? st.slice
                 : st.playing ? (int32_t)brk_key : -1;
+    for (int i = 1; i < 16; i++) cv_rect(8 + i * 14, 2, 1, 27, LINE);
+    if (now >= 0) cv_rect(8 + now * 14, 0, 14, 29, HI);
     for (int x = 0; x < 224; x++) {
         uint32_t a = (uint32_t)x * len / 224u;
         int32_t m = 0;
@@ -457,7 +496,7 @@ static void draw_break_wave(void)            /* the 16 slices */
             if (v > m) m = v;
         }
         int32_t h = 1 + m * 13 / 32768;
-        cv_rect(8 + x, 16 - h, 1, 2 * h, x / 14 == now ? HI : SOFT);
+        cv_rect(8 + x, 16 - h, 1, 2 * h, x / 14 == now ? C_BLACK : SOFT);
     }
 }
 
@@ -504,6 +543,7 @@ static void draw_bottom(void)
         cv_rect(x + 2, 52, 51 * (shaping ? shape[at + i] : v[i]) / 100, 4, HI);
     }
     center(0, 59, 240, &FONT_XS, "MemCard ver. " APP_VERSION "  by alb:bis", PS_FAINT);
+    wipe(168, 72);
     cv_blit(0, 168);
 }
 
@@ -540,10 +580,10 @@ static void draw_beats(void)                 /* in the header: the bar's four be
 {
     int32_t beat = st.playing ? (int32_t)((uint32_t)(song >> 34) & 3u) : -1;
     for (int b = 0; b < 4; b++) {
-        int lit = b == beat;
+        int lit = rec_arm ? b <= beat : b == beat;           /* counting in: they fill up, all red */
         int32_t x = 80 + b * 22, y = lit ? 4 : 7;
-        gem(x, y, b, lit);
-        if (lit) {                           /* a glint at its shoulder */
+        gem(x, y, rec_arm ? 0 : b, lit);
+        if (lit && !rec_arm) {               /* a glint at its shoulder */
             uint16_t w = RGB(255, 255, 255);
             cv_rect(x + 13, y - 2, 1, 5, w);
             cv_rect(x + 11, y, 5, 1, w);
@@ -593,10 +633,14 @@ static void draw_body(void)
 {
     char t[12];
     if (ui.page != PG_SEQ) {                 /* BREAK and PAD: the same view */
+        uint32_t in = (uint32_t)(song >> 26) & 255u;         /* how far into the beat */
+        card_pulse = !st.playing || in > 110u ? 0 : (int)(((song >> 34) & 3u) ? 150 : 256) * (int)(110u - in) / 110;
+        sky_scene = st.scn < NBREAKS ? st.scn : -1;
         card_render(plat_ms(), (float)(plat_ms() % 6000u) / 6000.0f * 6.2831853f, day_hour());
         cv_begin(240, 144, C_BLACK);
         card_blit(0, 0);
         draw_menu();
+        wipe(24, 144);
         cv_blit(0, 24);
         return;
     }
@@ -694,11 +738,11 @@ static const struct help_row { const char *key, *text; } HELP[NHELP][6] = {
     {{"HOME", "PAD / BREAK"}, {"PLAY", "START, STOP"}, {"PRESETS", "PAD OR SCENE"}, {"K1-K4", "VOLUMES, BPM"},
      {"ALGO", "BREAK VARIATION"}, {"SAVE", "KEEP IT ALL"}},
     {{"WHITE", "CHORDS / SLICES"}, {"SELECT", "CHORD TYPE"}, {"BLACK", "FX AND VOICES"}, {"HOLD+K", "EDIT A SLICE"},
-     {"SEQ", "PAD STEPS"}, {"SEQ X2", "SEQUENCE ON"}},
+     {"SEQ", "STEPS, X2: ON"}, {"ARP", "HOLD CHORDS"}},
     {{"ENV", "PAD SHAPE"}, {"LFO", "PAD MOVEMENT"}, {"FX", "EFFECTS"}, {"EDIT", "EQUALIZER"},
      {"REC", "RECORD A LOOP"}, {"OCT -+", "OCTAVE"}},
     {{"SEL+K1", "BREAK FILTER"}, {"SEL+K2", "PAD FILTER"}, {"SEL+K3", "COLOR"}, {"SEL+K4", "MOTION"},
-     {"SEL+BLK", "MORE VOICES"}, {"SEL+REC", "CLEAR LOOP"}},
+     {"SEL+BLK", "MORE VOICES"}, {"SEL+REC", "UNDO / CLEAR"}},
 };
 
 static void draw_glo(void)
@@ -787,7 +831,8 @@ static void draw(void)
     if (ui.page == PG_GLO) { draw_glo(); return; }
     if (ui.page == PG_EQ) { draw_eq(); return; }
     if (ui.page == PG_PAD || ((ui.page == PG_ENV || ui.page == PG_LFO) && ui.home == PG_PAD))  /* the chord type */
-        cat(head, CHTYPE[scene[st.scn].ltype].name);
+        if (ui.hold && st.audition >= 0) chord_name(head, st.audition & 255, st.audition >> 8);
+        else cat(head, CHTYPE[scene[st.scn].ltype].name);
     else {
         cat(head, "S");
         num(t, st.scn + 1);
@@ -798,13 +843,20 @@ static void draw(void)
     cv_begin(240, 24, C_BLACK);
     num(t, (int32_t)st.bpm);
     int msg = plat_ms() < ui.msg_until;
-    const char *left = msg ? ui.msg : head;
+    char count[8] = "REC  4";
+    if (rec_arm) { count[5] = (char)('4' - ((uint32_t)(song >> 34) & 3u)); msg = 1; }
+    const char *left = rec_arm ? count : msg ? ui.msg : head;
     int wide = ps_w(&FONT_S, left) > 66;     /* room for the beats: a long name goes small, a long message covers them */
     ps_text(8, wide ? 7 : 4, wide ? &FONT_XS : &FONT_S, left, msg ? HI : INK);
-    if (!msg || ps_w(&FONT_XS, left) <= 68) draw_beats();
+    if (rec_arm || !msg || ps_w(&FONT_XS, left) <= 68) draw_beats();
     ps_text(232 - ps_w(&FONT_S, t), 4, &FONT_S, t, st.playing ? HI : SOFT);
     if (st.rec || loop_n)                    /* a dot by the tempo: red recording, dim when there is a loop */
         cv_rect(232 - ps_w(&FONT_S, t) - 14, 9, 7, 7, st.rec ? RGB(240, 60, 70) : SOFT);
+    if (ui.hold) {                           /* HOLD: a padlock, gold */
+        uint16_t g = RGB(255, 196, 16), d = RGB(150, 108, 10);
+        cv_rect(167, 5, 5, 2, g); cv_rect(166, 6, 2, 5, g); cv_rect(171, 6, 2, 5, g);
+        cv_rect(164, 10, 11, 9, g); cv_rect(164, 18, 11, 1, d); cv_rect(174, 10, 1, 9, d); cv_rect(169, 13, 2, 3, C_BLACK);
+    }
     cv_blit(0, 0);
     draw_body();
     draw_bottom();
