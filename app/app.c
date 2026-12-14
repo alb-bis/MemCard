@@ -8,6 +8,7 @@
 static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
 static const char *const ROOTS[7] = {"D", "E", "F", "G", "A", "Bb", "C"};
 
+#define NHELP 4u                             /* pages of the guide, before the CPU's */
 enum { PG_BREAK, PG_PAD, PG_SEQ, PG_FX, PG_GLO, PG_EQ, PG_ENV, PG_LFO };
 #define FX_ALL NT                            /* FX page target: break, pad or both */
 #define FX_TAP 350u                          /* shorter than this latches, longer is momentary */
@@ -21,7 +22,7 @@ static const char *brk_name(uint32_t i)
 }
 
 static struct {
-    uint8_t page, home, cursor, fx_to, eq_to;
+    uint8_t page, home, cursor, fx_to, eq_to, help;
     uint32_t keys, btn, msg_until, last_draw;
     uint32_t fx_lat[NT], fx_held, fx_before, fx_t[NFX];
     uint32_t cpu_peak, cpu_next, peak_at;
@@ -218,10 +219,18 @@ static void fx_keys(uint32_t keys)
     fx_send();
 }
 
+/* the list that opens when something that goes round is turned: it follows the knob and closes by itself */
+enum { MN_NONE, MN_PAD, MN_SCENE, MN_TYPE, MN_MODE };
+#define MENU_MS 1500u
+static const char *const MODE[NKMODE] = {"LOOP", "PING-PONG", "REVERSE", "ONE SHOT"};
+static struct { uint8_t kind, sel; uint32_t until; } mn;
+static void menu_open(uint8_t kind, uint32_t sel) { mn.kind = kind; mn.sel = (uint8_t)sel; mn.until = plat_ms() + MENU_MS; ui.msg_until = 0; }
+
 static void page(uint8_t p)                  /* keys already down do not count as new on the next page */
 {
     if (ui.page == p) return;
     ui.page = p;
+    mn.kind = MN_NONE;
     if (p == PG_BREAK || p == PG_PAD) ui.home = p;
     st.slice = -1; st.audition = -1;
     if (p == PG_FX) ui.fx_to = ui.home == PG_PAD ? T_PAD : T_BREAK;   /* open on what you were playing */
@@ -235,9 +244,7 @@ static void scene_step(int d)
 {
     uint32_t i = st.scn_next;
     do i = (i + NALL + (d > 0 ? 1u : NALL - 1u)) % NALL; while (!brk_size(i));   /* skip empty slots */
-    char t[10] = "SCENE ";
-    num(t + 6, (int32_t)i + 1);
-    app_say(t, st.playing ? "QUEUED" : brk_name(i));
+    menu_open(MN_SCENE, i);
     if (st.playing) st.scn_next = (uint8_t)i;
     else scene_enter(i, 1);
 }
@@ -282,7 +289,11 @@ static void input(void)
         }
     }
     if (down & 1u << B_FX) page(ui.page == PG_FX ? ui.home : PG_FX);
-    if (down & 1u << B_GLO) page(ui.page == PG_GLO ? ui.home : PG_GLO);
+    if (down & 1u << B_GLO) {               /* the guide, page by page; the last one is the CPU; then out */
+        if (ui.page != PG_GLO) { ui.help = 0; page(PG_GLO); }
+        else if (ui.help < NHELP) ui.help++;
+        else page(ui.home);
+    }
     if (down & 1u << B_EDIT) page(ui.page == PG_EQ ? ui.home : PG_EQ);
     if (down & 1u << B_ENV) page(ui.page == PG_ENV ? ui.home : PG_ENV);
     if (down & 1u << B_LFO) page(ui.page == PG_LFO ? ui.home : PG_LFO);
@@ -295,7 +306,7 @@ static void input(void)
             st.pad = (uint8_t)((st.pad + NPRE + (dp > 0 ? 1u : NPRE - 1u)) % NPRE);
             cur_chord = -1;                                  /* what is sounding moves to the new one */
             shape_reset();                                   /* each pad starts as it is */
-            app_say("PAD", PRE[st.pad].name);
+            menu_open(MN_PAD, st.pad);
         } else
             scene_step(dp);
     }
@@ -351,7 +362,7 @@ static void input(void)
             sc->ltype = (uint8_t)t;
             if (step) sc->type[ui.cursor] = (uint8_t)t;
             if (st.audition >= 0) st.audition = (st.audition & 255) | t << 8;
-            app_say("TYPE", CHTYPE[t].name);
+            menu_open(MN_TYPE, (uint32_t)t);
         }
     }
 
@@ -368,7 +379,6 @@ static void input(void)
                 if (d[k] && (ui.fx_to == i || ui.fx_to == FX_ALL))
                     fx_am[i][k] = (uint8_t)clamp((int32_t)fx_am[i][k] + 2 * d[k], 0, 100);
     } else if (ui.page == PG_BREAK && st.slice >= 0) {       /* a key held: slice length and pitch */
-        static const char *const MODE[NKMODE] = {"LOOP", "PING-PONG", "REVERSE", "ONE SHOT"};
         keyset_t *k = &kset[st.slice];
         char t[8];
         if (d1) { k->len = (uint8_t)clamp((int32_t)k->len + d1, 1, 8); num(t, k->len); app_say("LENGTH", t); }
@@ -378,7 +388,7 @@ static void input(void)
             t[0] = k->pitch < 0 ? '-' : '+';
             app_say("PITCH", t);
         }
-        if (d3) { k->mode = (uint8_t)clamp(k->mode + (d3 > 0 ? 1 : -1), 0, NKMODE - 1); app_say("MODE", MODE[k->mode]); }
+        if (d3) { k->mode = (uint8_t)clamp(k->mode + (d3 > 0 ? 1 : -1), 0, NKMODE - 1); menu_open(MN_MODE, k->mode); }
         if (d4) { k->decay = (uint8_t)clamp(k->decay + d4, 0, 10); num(t, k->decay); app_say("DECAY", k->decay ? t : "OFF"); }
     } else if (ui.page == PG_ENV || ui.page == PG_LFO) {
         static const char *const N[NSHAPE] = {"ATTACK", "RELEASE", "TONE", "PUMP", "WOBBLE", "TREMOLO", "RATE",
@@ -468,7 +478,7 @@ static void draw_pad_wave(void)              /* the pad sample, with the playhea
     if (ui.page == PG_ENV) cat(t, "ENV: ");
     if (ui.page == PG_LFO) cat(t, "LFO: ");
     cat(t, PRE[st.pad].name);
-    center(0, 29, 240, &FONT_XS, t, t[3] == ':' ? HI : SOFT);
+    ps_text(8, 29, &FONT_XS, t, t[3] == ':' ? HI : SOFT);
 }
 
 static void draw_bottom(void)
@@ -476,6 +486,13 @@ static void draw_bottom(void)
     cv_begin(240, 72, C_BLACK);
     if (ui.page == PG_BREAK) draw_break_wave();
     else draw_pad_wave();
+    if (ui.page == PG_PAD || ui.page == PG_BREAK) {     /* where HOME goes, gently pulsing */
+        const char *h = ui.page == PG_PAD ? "HOME: BREAK" : "HOME: PAD";
+        uint32_t t = plat_ms() % 900u;
+        int32_t k = (int32_t)(t < 450u ? t : 900u - t) * 256 / 450;            /* 0..256 and back */
+        int32_t x = 232 - ps_w(&FONT_XS, h);
+        ps_text(x, 29, &FONT_XS, h, RGB(130 + (102 * k >> 8), 122 + (106 * k >> 8), 165 + (85 * k >> 8)));
+    }
     static const char *const KN[4] = {"BREAK", "PAD", "SPACE", "BPM"};
     static const char *const SN[NSHAPE] = {"ATTACK", "RELEASE", "TONE", "PUMP", "WOBBLE", "TREMOLO", "RATE", "SWEEP"};
     const int shaping = ui.page == PG_ENV || ui.page == PG_LFO, at = ui.page == PG_LFO ? 4 : 0;
@@ -534,6 +551,44 @@ static void draw_beats(void)                 /* in the header: the bar's four be
     }
 }
 
+static void draw_menu(void)                  /* over the picture, a window as the old consoles had them */
+{
+    uint32_t now = plat_ms();
+    if (!mn.kind || now >= mn.until) { mn.kind = MN_NONE; return; }
+    static const char *const TITLE[5] = {"", "PAD", "SCENE", "CHORD", "MODE"};
+    static const char *const BY[5] = {"", "PRESETS", "PRESETS", "SELECT", "K3"};
+    uint8_t list[NALL > 16 ? NALL : 16];
+    int n = 0, at = 0;
+    int all = mn.kind == MN_PAD ? (int)NPRE : mn.kind == MN_SCENE ? (int)NALL : mn.kind == MN_TYPE ? NCHTYPES : NKMODE;
+    for (int i = 0; i < all; i++)
+        if (mn.kind != MN_SCENE || brk_size((uint32_t)i)) {
+            if (i == mn.sel) at = n;
+            list[n++] = (uint8_t)i;
+        }
+    int rows = n < 5 ? n : 5, first = n <= 5 ? 0 : (at + n - 2) % n;
+    int32_t w = 150, h = 34 + rows * 18, x = (240 - w) / 2, y = (144 - h) / 2;
+    cv_rect(x, y, w, h, RGB(214, 208, 244));                      /* the bevel: light, then shade */
+    cv_rect(x + 2, y + 2, w - 2, h - 2, RGB(88, 76, 150));
+    for (int r = 0; r < h - 6; r++)                               /* blue, deeper towards the bottom */
+        cv_rect(x + 3, y + 3 + r, w - 6, 1, RGB(44 - 30 * r / h, 40 - 28 * r / h, 112 - 66 * r / h));
+    ps_text(x + 10, y + 8, &FONT_XS, TITLE[mn.kind], HI);
+    ps_text(x + w - 10 - ps_w(&FONT_XS, BY[mn.kind]), y + 8, &FONT_XS, BY[mn.kind], SOFT);
+    cv_rect(x + 8, y + 22, w - 16, 1, RGB(130, 118, 200));
+    for (int r = 0; r < rows; r++) {
+        int i = list[(first + r) % n], on = i == mn.sel;
+        int32_t ry = y + 28 + r * 18;
+        char t[20] = "";
+        if (mn.kind == MN_SCENE) {
+            t[0] = 'S'; num(t + 1, i + 1); cat(t, "  "); cat(t, brk_name((uint32_t)i));
+        } else
+            cat(t, mn.kind == MN_PAD ? PRE[i].name : mn.kind == MN_TYPE ? CHTYPE[i].name : MODE[i]);
+        if (on) cv_rect(x + 7, ry - 4, w - 14, 17, RGB(96, 78, 176));
+        ps_text(x + 28, ry, &FONT_XS, t, on ? (now % 500u < 300u ? INK : HI) : SOFT);
+        if (on && now % 500u < 350u)                              /* the pointer, blinking */
+            for (int c = 0; c < 6; c++) cv_rect(x + 13 + c + (int)(now / 250u & 1u), ry - 2 + c, 1, 11 - 2 * c, HI);
+    }
+}
+
 static void draw_body(void)
 {
     char t[12];
@@ -541,6 +596,7 @@ static void draw_body(void)
         card_render(plat_ms(), (float)(plat_ms() % 6000u) / 6000.0f * 6.2831853f, day_hour());
         cv_begin(240, 144, C_BLACK);
         card_blit(0, 0);
+        draw_menu();
         cv_blit(0, 24);
         return;
     }
@@ -558,6 +614,7 @@ static void draw_body(void)
     center(0, 22, 240, &FONT_XS, "BLACK KEYS 1-4: PICK STEP", SOFT);
     center(0, 114, 240, &FONT_XS, "WHITE KEYS: CHORD", SOFT);
     center(0, 128, 240, &FONT_XS, "SELECT: TYPE   REC: CLEAR", SOFT);
+    draw_menu();
     cv_blit(0, 24);
 }
 
@@ -632,25 +689,55 @@ static void draw_eq(void)
     }
 }
 
-/* GLO page: the same figures as Nightporter's */
+/* GLO: a short guide, one window a page, and last the figures of the machine */
+static const struct help_row { const char *key, *text; } HELP[NHELP][6] = {
+    {{"HOME", "PAD / BREAK"}, {"PLAY", "START, STOP"}, {"PRESETS", "PAD OR SCENE"}, {"K1-K4", "VOLUMES, BPM"},
+     {"ALGO", "BREAK VARIATION"}, {"SAVE", "KEEP IT ALL"}},
+    {{"WHITE", "CHORDS / SLICES"}, {"SELECT", "CHORD TYPE"}, {"BLACK", "FX AND VOICES"}, {"HOLD+K", "EDIT A SLICE"},
+     {"SEQ", "PAD STEPS"}, {"SEQ X2", "SEQUENCE ON"}},
+    {{"ENV", "PAD SHAPE"}, {"LFO", "PAD MOVEMENT"}, {"FX", "EFFECTS"}, {"EDIT", "EQUALIZER"},
+     {"REC", "RECORD A LOOP"}, {"OCT -+", "OCTAVE"}},
+    {{"SEL+K1", "BREAK FILTER"}, {"SEL+K2", "PAD FILTER"}, {"SEL+K3", "COLOR"}, {"SEL+K4", "MOTION"},
+     {"SEL+BLK", "MORE VOICES"}, {"SEL+REC", "CLEAR LOOP"}},
+};
+
 static void draw_glo(void)
 {
-    static const char *const L[4] = {"CPU NOW %", "CPU PEAK %", "AUDIO DROPOUTS", "VERSION"};
-    char v[3][8];
+    static const char *const TITLE[NHELP + 1] = {"BASICS", "THE KEYS", "SHAPE IT", "WITH SEL", "SYSTEM"};
+    static const char *const L[4] = {"CPU NOW %", "CPU PEAK %", "DROPOUTS", "VERSION"};
+    uint32_t pg = ui.help, now = plat_ms();
+    char v[3][8], n[4] = "1/5";
     num(v[0], (int32_t)plat_cpu_pct());
     num(v[1], (int32_t)ui.cpu_peak);
     num(v[2], (int32_t)plat_xruns());
+    n[0] = (char)('1' + pg); n[2] = (char)('1' + NHELP);
     for (int band = 0; band < 2; band++) {
         int32_t o = -120 * band;
         cv_begin(240, 120, C_BLACK);
-        ps_text(12, o + 14, &FONT_S, "SETUP", INK);
-        for (int i = 0; i < 4; i++) {
-            int32_t y = o + 62 + 32 * i;
-            const char *val = i < 3 ? v[i] : APP_VERSION;
-            ps_text(12, y, &FONT_S, L[i], SOFT);
-            ps_text(228 - ps_w(&FONT_S, val), y, &FONT_S, val, i == 1 ? INK : HI);
+        cv_rect(3, o + 3, 234, 234, RGB(214, 208, 244));             /* the menu's window, screen-sized */
+        cv_rect(5, o + 5, 232, 232, RGB(88, 76, 150));
+        for (int r = 0; r < 228; r++) cv_rect(6, o + 6 + r, 228, 1, RGB(44 - 30 * r / 228, 40 - 28 * r / 228, 112 - 66 * r / 228));
+        ps_text(16, o + 16, &FONT_S, TITLE[pg], HI);
+        ps_text(224 - ps_w(&FONT_XS, n), o + 20, &FONT_XS, n, SOFT);
+        cv_rect(14, o + 40, 212, 1, RGB(130, 118, 200));
+        for (int i = 0; i < 6; i++) {
+            int32_t y = o + 54 + 24 * i;
+            if (pg < NHELP) {
+                cv_rect(14, y - 5, 78, 19, RGB(96, 78, 176));             /* the button's name, on a key of its own */
+                cv_rect(14, y + 13, 78, 1, RGB(30, 24, 70));
+                center(14, y, 78, &FONT_XS, HELP[pg][i].key, INK);
+                ps_text(102, y, &FONT_XS, HELP[pg][i].text, INK);
+            } else if (i < 4) {
+                const char *val = i < 3 ? v[i] : APP_VERSION;
+                ps_text(16, y + i * 6, &FONT_S, L[i], SOFT);
+                ps_text(224 - ps_w(&FONT_S, val), y + i * 6, &FONT_S, val, i == 1 ? INK : HI);
+            }
         }
-        ps_text(12, o + 214, &FONT_XS, "HOME: EXIT", SOFT);
+        cv_rect(14, o + 202, 212, 1, RGB(130, 118, 200));
+        ps_text(16, o + 214, &FONT_XS, "HOME: EXIT", SOFT);
+        const char *nx = pg < NHELP ? "GLO: NEXT" : "GLO: CLOSE";
+        int32_t x = 224 - ps_w(&FONT_XS, nx);
+        ps_text(x, o + 214, &FONT_XS, nx, now % 700u < 450u ? INK : HI);
         cv_blit(0, 120u * (uint32_t)band);
     }
 }

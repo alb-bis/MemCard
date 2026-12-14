@@ -1,6 +1,6 @@
 # MemCard
 
-Version **0.8.1** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+Version **0.8.2** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
@@ -33,8 +33,8 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | FX | Effects page (below) |
 | ENV | The pad's shape: K1 attack, K2 release, K3 tone, K4 pump (how much it ducks under the break). 50 = as the preset |
 | LFO | The pad's movement: K1 wobble, K2 tremolo, K3 rate (50 = the preset's, else in time), K4 sweep (0 = off). A new pad resets ENV and LFO; SAVE keeps them |
+| GLO | A four-page guide and then the CPU figures: GLO turns the page (after the last, closes), HOME leaves |
 | EDIT | EQ: SELECT picks BREAK, PAD or ALL; K1 low, K2 mid, K3 high (50 = flat) |
-| GLO | CPU now and peak, audio dropouts, version |
 | SEL + K1-K4 | DJ filter of the break, DJ filter of the pads (middle: off, left: low-pass, right: high-pass), colour, motion |
 | SAVE | Keep scenes, key settings, loop, sound and mix over power-off |
 
