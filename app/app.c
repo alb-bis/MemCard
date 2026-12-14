@@ -9,7 +9,7 @@ static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
 static const char *const ROOTS[7] = {"D", "E", "F", "G", "A", "Bb", "C"};
 
 #define NHELP 4u                             /* pages of the guide, before the CPU's */
-enum { PG_BREAK, PG_PAD, PG_SEQ, PG_FX, PG_GLO, PG_EQ, PG_ENV, PG_LFO };
+enum { PG_BREAK, PG_PAD, PG_SEQ, PG_FX, PG_GLO, PG_EQ, PG_ENV, PG_LFO, PG_BASS };
 #define FX_ALL NT                            /* FX page target: break, pad or both */
 #define FX_TAP 350u                          /* shorter than this latches, longer is momentary */
 #define FX_CLEAR (NKEYS - 1)
@@ -51,7 +51,7 @@ void app_init(void)
     waves_init();
 }
 
-void app_panic(void) { rec_arm = 0; st.playing = 0; st.seq_on = 0; st.audition = -1; st.rec = 0; st.shot = -1; loop_slice = -1; for (int i = 0; i < NVOICES; i++) vo[i].on = 0; }
+void app_panic(void) { rec_arm = 0; fill_on = fill_req = 0; st.playing = 0; st.seq_on = 0; st.audition = -1; st.rec = 0; st.shot = -1; loop_slice = -1; for (int i = 0; i < NVOICES; i++) vo[i].on = 0; }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
@@ -127,6 +127,7 @@ static struct saved {
     uint8_t scn, pad, brk_vol, pad_vol, color, motion, vary;
     int8_t oct;
     uint8_t shape[NSHAPE];                   /* added in 0.8: an older save stops before it */
+    uint8_t bass_sel[NALL], bass_vol;        /* added in 0.9.1: the same */
 } sv;
 _Static_assert(sizeof(struct saved) <= PLAT_STORE_MAX, "the saved state must fit one object");
 
@@ -151,14 +152,21 @@ static void state_save(void)
     sv.scn = st.scn_next; sv.pad = st.pad; sv.oct = st.oct; sv.vary = st.vary;
     sv.brk_vol = st.brk_vol; sv.pad_vol = st.pad_vol; sv.color = st.color; sv.motion = st.motion;
     for (int i = 0; i < NSHAPE; i++) sv.shape[i] = shape[i];
+    for (uint32_t i = 0; i < NALL; i++) sv.bass_sel[i] = bass_sel[i];
+    sv.bass_vol = bass_vol;
     app_say(plat_store_save(OBJ_SETTINGS, &sv, sizeof sv) ? "SAVE FAILED" : "SAVED", "");
 }
 
 static void state_load(void)                 /* nothing saved (or another layout): the defaults stay */
 {
     int n = plat_store_load(OBJ_SETTINGS, &sv, sizeof sv);
-    if ((n != (int)sizeof sv && n != (int)__builtin_offsetof(struct saved, shape)) || sv.magic != SAVE_MAGIC) return;
-    if (n == (int)sizeof sv)
+    int v8 = (int)__builtin_offsetof(struct saved, shape), v9 = (int)__builtin_offsetof(struct saved, bass_sel);
+    if ((n != (int)sizeof sv && n != v8 && n != v9) || sv.magic != SAVE_MAGIC) return;
+    if (n == (int)sizeof sv) {
+        for (uint32_t i = 0; i < NALL; i++) bass_sel[i] = sv.bass_sel[i];
+        bass_vol = sv.bass_vol;
+    }
+    if (n != v8)
         for (int i = 0; i < NSHAPE; i++) shape[i] = sv.shape[i];
     memcpy(scene, sv.scene, sizeof scene);
     memcpy(kset, sv.kset, sizeof kset);
@@ -220,7 +228,9 @@ static void fx_keys(uint32_t keys)
 }
 
 /* the list that opens when something that goes round is turned: it follows the knob and closes by itself */
-enum { MN_NONE, MN_PAD, MN_SCENE, MN_TYPE, MN_MODE };
+enum { MN_NONE, MN_PAD, MN_SCENE, MN_TYPE, MN_MODE, MN_BASS, MN_FILL };
+static const char *const BASSN[NBASSL] = {"STRAIGHT", "DEEP", "SYNCO", "ROLL", "BOUNCE"};
+static const char *const FILLN[NFILL + 1] = {"OFF", "FILL 1", "FILL 2", "FILL 3", "FILL 4", "FILL 5"};
 #define MENU_MS 1500u
 static const char *const MODE[NKMODE] = {"LOOP", "PING-PONG", "REVERSE", "ONE SHOT"};
 static struct { uint8_t kind, sel; uint32_t until; } mn;
@@ -243,10 +253,11 @@ static void wipe(int32_t oy, int32_t h)      /* over a canvas that sits at row o
 static void page(uint8_t p)                  /* keys already down do not count as new on the next page */
 {
     if (ui.page == p) return;
-    if ((p == PG_BREAK && ui.page == PG_PAD) || (p == PG_PAD && ui.page == PG_BREAK)) wipe_t0 = plat_ms() | 1u;
+    if ((p == PG_BREAK || p == PG_PAD || p == PG_BASS) && (ui.page == PG_BREAK || ui.page == PG_PAD || ui.page == PG_BASS))
+        wipe_t0 = plat_ms() | 1u;
     ui.page = p;
     mn.kind = MN_NONE;
-    if (p == PG_BREAK || p == PG_PAD) ui.home = p;
+    if (p == PG_BREAK || p == PG_PAD || p == PG_BASS) ui.home = p;
     st.slice = -1;
     if (!ui.hold) st.audition = -1;
     if (p == PG_FX) ui.fx_to = ui.home == PG_PAD ? T_PAD : T_BREAK;   /* open on what you were playing */
@@ -310,8 +321,8 @@ static void input(void)
         if (!ui.hold) st.audition = -1;
         app_say(ui.hold ? "HOLD ON" : "HOLD OFF", "");
     }
-    if (down & 1u << B_HOME)                 /* BREAK <-> PAD; from another page, back to the last of the two */
-        page(ui.page == PG_BREAK ? PG_PAD : ui.page == PG_PAD ? PG_BREAK : ui.home);
+    if (down & 1u << B_HOME)                 /* BREAK, PAD, BASS; from another page, back to the last one */
+        page(ui.page == PG_BREAK ? PG_PAD : ui.page == PG_PAD ? PG_BASS : ui.page == PG_BASS ? PG_BREAK : ui.home);
     if (down & 1u << B_SEQ) {                /* once: the steps; again: the sequence on / off (HOME leaves) */
         if (ui.page != PG_SEQ) page(PG_SEQ);
         else {
@@ -332,9 +343,13 @@ static void input(void)
     /* BREAK or PAD: EDIT and GLO keep the keys, SELECT and PRESETS of the one you came from */
     int pad_mode = ui.page == PG_SEQ || ui.home == PG_PAD;
     int plays = ui.page == PG_BREAK || ui.page == PG_PAD || ui.page == PG_EQ || ui.page == PG_GLO
-              || ui.page == PG_ENV || ui.page == PG_LFO;
+              || ui.page == PG_ENV || ui.page == PG_LFO || ui.page == PG_BASS;
     if (dp) {
-        if (pad_mode) {       /* the pad sound */
+        if (ui.page == PG_BASS) {                            /* the bass line, of this break */
+            uint32_t i = (bass_sel[st.scn] + (dp > 0 ? 1u : NBASSL - 1u)) % NBASSL;
+            bass_sel[st.scn] = (uint8_t)i;
+            menu_open(MN_BASS, i);
+        } else if (pad_mode) {       /* the pad sound */
             st.pad = (uint8_t)((st.pad + NPRE + (dp > 0 ? 1u : NPRE - 1u)) % NPRE);
             cur_chord = -1;                                  /* what is sounding moves to the new one */
             shape_reset();                                   /* each pad starts as it is */
@@ -356,7 +371,7 @@ static void input(void)
         for (int k = 0; k < 16; k++) {
             uint32_t bit = 1u << WK[k];
             if ((keys & bit) && !(ui.keys & bit)) {
-                if (!pad_mode) st.slice = (int8_t)k;
+                if (!pad_mode && ui.home != PG_BASS) st.slice = (int8_t)k;    /* in BASS the keys give it its chords */
                 else {
                     int32_t type = sc->ltype, deg = k + 2;   /* the first white key is F: each plays its own note */
                     if (ui.page == PG_SEQ) { sc->prog[ui.cursor] = (int8_t)deg; sc->type[ui.cursor] = (uint8_t)type; }
@@ -385,7 +400,13 @@ static void input(void)
                 if ((keys & ~ui.keys) >> BK[k] & 1u) ui.cursor = (uint8_t)k;
     }
 
-    if (ds) {
+    if (ds && !pad_mode && (ui.page == PG_BREAK || ui.page == PG_BASS)) {     /* SELECT: a fill */
+        if (!st.playing) app_say("PLAY FIRST", "");
+        else {
+            fill_req = (uint8_t)clamp((int32_t)fill_req + (ds > 0 ? 1 : -1), 0, NFILL);
+            menu_open(MN_FILL, fill_req);
+        }
+    } else if (ds) {
         if (ui.page == PG_EQ)
             ui.eq_to = (uint8_t)((ui.eq_to + NT + 1 + (ds > 0 ? 1 : -1)) % (NT + 1));
         else if (ui.page == PG_FX) {
@@ -441,7 +462,9 @@ static void input(void)
             knob(d3, &st.color, "COLOR");
             knob(d4, &st.motion, "MOTION");
         } else {
-            knob(d1, &st.brk_vol, "BREAK"); knob(d2, &st.pad_vol, "PAD");
+            knob(d1, &st.brk_vol, "BREAK");
+            if (ui.page == PG_BASS) knob(d2, &bass_vol, "BASS");
+            else knob(d2, &st.pad_vol, "PAD");
             knob(d3, &st.space, "SPACE");
             if (d4) { st.bpm = (float)clamp((int32_t)st.bpm + d4, 80, 220); app_say("TEMPO", ""); }
         }
@@ -520,22 +543,39 @@ static void draw_pad_wave(void)              /* the pad sample, with the playhea
     ps_text(8, 29, &FONT_XS, t, t[3] == ':' ? HI : SOFT);
 }
 
+static void draw_bass(void)                  /* the line's two bars, note by note; line 0 is the break's own shape */
+{
+    uint32_t line = bass_sel[st.scn] % NBASSL, step = (uint32_t)(song >> 32) % 32u;
+    if (!line) draw_break_wave();
+    else
+        for (int i = 0; i < 9; i++) {
+            const bnote_t *n = &BLINE[st.scn % NBREAKS][line - 1u][i];
+            if (!n->len) continue;
+            int iv = n->iv == 99 ? 3 : n->iv, on = st.playing && step >= n->at && step < (uint32_t)n->at + n->len;
+            cv_rect(8 + n->at * 7, 19 - iv, n->len * 7 - 1, 4, on ? HI : SOFT);
+        }
+    char t[20] = "BASS: ";
+    cat(t, BASSN[line]);
+    ps_text(8, 29, &FONT_XS, t, HI);
+}
+
 static void draw_bottom(void)
 {
     cv_begin(240, 72, C_BLACK);
     if (ui.page == PG_BREAK) draw_break_wave();
+    else if (ui.page == PG_BASS) draw_bass();
     else draw_pad_wave();
-    if (ui.page == PG_PAD || ui.page == PG_BREAK) {     /* where HOME goes, gently pulsing */
-        const char *h = ui.page == PG_PAD ? "HOME: BREAK" : "HOME: PAD";
+    if (ui.page == PG_PAD || ui.page == PG_BREAK || ui.page == PG_BASS) {     /* where HOME goes, gently pulsing */
+        const char *h = ui.page == PG_PAD ? "HOME: BASS" : ui.page == PG_BASS ? "HOME: BREAK" : "HOME: PAD";
         uint32_t t = plat_ms() % 900u;
         int32_t k = (int32_t)(t < 450u ? t : 900u - t) * 256 / 450;            /* 0..256 and back */
         int32_t x = 232 - ps_w(&FONT_XS, h);
         ps_text(x, 29, &FONT_XS, h, RGB(130 + (102 * k >> 8), 122 + (106 * k >> 8), 165 + (85 * k >> 8)));
     }
-    static const char *const KN[4] = {"BREAK", "PAD", "SPACE", "BPM"};
+    const char *const KN[4] = {"BREAK", ui.page == PG_BASS ? "BASS" : "PAD", "SPACE", "BPM"};
     static const char *const SN[NSHAPE] = {"ATTACK", "RELEASE", "TONE", "PUMP", "WOBBLE", "TREMOLO", "RATE", "SWEEP"};
     const int shaping = ui.page == PG_ENV || ui.page == PG_LFO, at = ui.page == PG_LFO ? 4 : 0;
-    const int32_t v[4] = {st.brk_vol, st.pad_vol, st.space, ((int32_t)st.bpm - 80) * 100 / 140};
+    const int32_t v[4] = {st.brk_vol, ui.page == PG_BASS ? bass_vol : st.pad_vol, st.space, ((int32_t)st.bpm - 80) * 100 / 140};
     for (int i = 0; i < 4; i++) {
         int32_t x = 4 + i * 59;
         center(x, 40, 55, &FONT_XS, shaping ? SN[at + i] : KN[i], SOFT);
@@ -595,11 +635,11 @@ static void draw_menu(void)                  /* over the picture, a window as th
 {
     uint32_t now = plat_ms();
     if (!mn.kind || now >= mn.until) { mn.kind = MN_NONE; return; }
-    static const char *const TITLE[5] = {"", "PAD", "SCENE", "CHORD", "MODE"};
-    static const char *const BY[5] = {"", "PRESETS", "PRESETS", "SELECT", "K3"};
+    static const char *const TITLE[7] = {"", "PAD", "SCENE", "CHORD", "MODE", "BASS LINE", "FILL"};
+    static const char *const BY[7] = {"", "PRESETS", "PRESETS", "SELECT", "K3", "PRESETS", "SELECT"};
     uint8_t list[NALL > 16 ? NALL : 16];
     int n = 0, at = 0;
-    int all = mn.kind == MN_PAD ? (int)NPRE : mn.kind == MN_SCENE ? (int)NALL : mn.kind == MN_TYPE ? NCHTYPES : NKMODE;
+    int all = mn.kind == MN_PAD ? (int)NPRE : mn.kind == MN_SCENE ? (int)NALL : mn.kind == MN_TYPE ? NCHTYPES : mn.kind == MN_BASS ? NBASSL : mn.kind == MN_FILL ? NFILL + 1 : NKMODE;
     for (int i = 0; i < all; i++)
         if (mn.kind != MN_SCENE || brk_size((uint32_t)i)) {
             if (i == mn.sel) at = n;
@@ -621,7 +661,8 @@ static void draw_menu(void)                  /* over the picture, a window as th
         if (mn.kind == MN_SCENE) {
             t[0] = 'S'; num(t + 1, i + 1); cat(t, "  "); cat(t, brk_name((uint32_t)i));
         } else
-            cat(t, mn.kind == MN_PAD ? PRE[i].name : mn.kind == MN_TYPE ? CHTYPE[i].name : MODE[i]);
+            cat(t, mn.kind == MN_PAD ? PRE[i].name : mn.kind == MN_TYPE ? CHTYPE[i].name : mn.kind == MN_BASS ? BASSN[i]
+                   : mn.kind == MN_FILL ? FILLN[i] : MODE[i]);
         if (on) cv_rect(x + 7, ry - 4, w - 14, 17, RGB(96, 78, 176));
         ps_text(x + 28, ry, &FONT_XS, t, on ? (now % 500u < 300u ? INK : HI) : SOFT);
         if (on && now % 500u < 350u)                              /* the pointer, blinking */
@@ -735,9 +776,9 @@ static void draw_eq(void)
 
 /* GLO: a short guide, one window a page, and last the figures of the machine */
 static const struct help_row { const char *key, *text; } HELP[NHELP][6] = {
-    {{"HOME", "PAD / BREAK"}, {"PLAY", "START, STOP"}, {"PRESETS", "PAD OR SCENE"}, {"K1-K4", "VOLUMES, BPM"},
+    {{"HOME", "BREAK PAD BASS"}, {"PLAY", "START, STOP"}, {"PRESETS", "PAD, SCENE, BASS"}, {"K1-K4", "VOLUMES, BPM"},
      {"ALGO", "BREAK VARIATION"}, {"SAVE", "KEEP IT ALL"}},
-    {{"WHITE", "CHORDS / SLICES"}, {"SELECT", "CHORD TYPE"}, {"BLACK", "FX AND VOICES"}, {"HOLD+K", "EDIT A SLICE"},
+    {{"WHITE", "CHORDS / SLICES"}, {"SELECT", "CHORD / FILL"}, {"BLACK", "FX AND VOICES"}, {"HOLD+K", "EDIT A SLICE"},
      {"SEQ", "STEPS, X2: ON"}, {"ARP", "HOLD CHORDS"}},
     {{"ENV", "PAD SHAPE"}, {"LFO", "PAD MOVEMENT"}, {"FX", "EFFECTS"}, {"EDIT", "EQUALIZER"},
      {"REC", "RECORD A LOOP"}, {"OCT -+", "OCTAVE"}},
@@ -862,7 +903,7 @@ static void draw(void)
     draw_bottom();
 }
 
-void app_ui_init(void) { ui.page = ui.home = PG_PAD; loop_clear(); in.pad = st.pad; st.intro = 1; plat_leds(0, 0); }
+void app_ui_init(void) { ui.page = ui.home = PG_BREAK; loop_clear(); in.pad = st.pad; st.intro = 1; plat_leds(0, 0); }
 
 void app_frame(void)
 {

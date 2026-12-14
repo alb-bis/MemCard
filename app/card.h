@@ -33,7 +33,7 @@ static void tex_init(void)
 
 typedef struct { float x, y, u, v; } pv_t;
 static int card_pulse;                       /* 0..256: the card's picture lights up on the beat */
-static int sky_scene = -1;                   /* which planet's sky; -1: the plain one */
+static int sky_scene = -1;                   /* which scene's sky; -1: the plain one */
 
 /* col 0: textured */
 static void tri(pv_t a, pv_t b, pv_t c, const uint8_t *col, float light)
@@ -189,33 +189,8 @@ static void dragon(uint32_t ms, const int *haze)
         }
 }
 
-/* the five planets the breaks are named after, small and far, our own drawing; each also tints its sky */
+/* each break, named after a planet, tints its sky */
 static const uint8_t TINT[5][3] = {{232, 150, 84}, {232, 74, 62}, {244, 204, 96}, {190, 170, 112}, {44, 112, 240}};
-
-static void planet(int p)
-{
-    const int cx = 17, cy = 13, R = p == 0 ? 7 : p == 3 ? 5 : 6;
-    static const uint8_t BASE[5][3] = {{222, 178, 130}, {214, 94, 60}, {250, 224, 150}, {224, 196, 138}, {84, 146, 250}};
-    for (int y = -R; y <= R; y++)
-        for (int x = -R; x <= R; x++) {
-            if (x * x + y * y > R * R + 1) continue;
-            int r = BASE[p][0], g = BASE[p][1], b = BASE[p][2];
-            if (p == 0 && (y == -3 || y == 0 || y == 1 || y == 4)) r -= 66, g -= 70, b -= 62;          /* bands */
-            if (p == 0 && x >= 1 && x <= 3 && y >= 2 && y <= 3) r = 188, g = 86, b = 70;              /* the spot */
-            if (p == 1 && ((x + 2) * (x + 2) + y * y < 6 || (x - 2) * (x - 2) + (y - 3) * (y - 3) < 4)) r -= 62, g -= 34, b -= 20;
-            if (p == 1 && y <= -R + 1) r = 250, g = 236, b = 230;                                     /* ice */
-            if (p == 2 && ((x + y * 2 + 20) % 7) < 2) r -= 14, g -= 26, b -= 30;                      /* haze */
-            if (p == 4 && y == -1 && x < 2) r = 160, g = 204, b = 255;
-            if (x + y > R / 2) r = r * 2 / 3, g = g * 2 / 3, b = b * 3 / 4;                           /* shade */
-            put_sky(cx + x, cy + y, r, g, b, 256);
-        }
-    if (p == 3)                                                  /* the ring, in front below, behind above */
-        for (int x = -11; x <= 11; x++) {
-            int y = x / 4 + (x * x < 70 ? 2 : x * x < 100 ? 1 : 0);
-            put_sky(cx + x, cy + y, 244, 222, 170, 256);
-            if (x * x > 34) put_sky(cx + x, cy + y - 1, 176, 150, 116, 220);
-        }
-}
 
 static void sky_render(uint32_t ms, float hour)
 {
@@ -253,7 +228,6 @@ static void sky_render(uint32_t ms, float hour)
         put(x, y, 255, 255, 255, stars);
         if (on) { put(x - 1, y + 1, 210, 190, 255, stars); put(x + 1, y + 1, 210, 190, 255, stars); }
     }
-    if (sky_scene >= 0 && sky_scene < 5) planet(sky_scene);
     celestial(hour);
     for (int y = 30; y < PH; y++)
         for (int x = 0; x < PW; x++) {

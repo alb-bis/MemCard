@@ -1,6 +1,6 @@
 # MemCard
 
-Version **0.9** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+Version **0.9.1** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
@@ -17,7 +17,6 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 
 | Control | Function |
 | --- | --- |
-| HOME | PAD (at power-on) / BREAK (same view) |
 | Key lights | BREAK, while playing: the white key of the slice sounding |
 | PRESETS | BREAK: scene. PAD: pad sound (Cloud, Moss, Lagoon, Breeze, Ocean, Mist, Dune, Cascade, Moon, Meadow, Snow, River, Rain) |
 | PLAY | Start and stop |
@@ -26,8 +25,11 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | OCT - / + | Pad octave, -1 to +1 |
 | ALGORITHM | Break variations: 0 = as recorded; higher takes more pieces, from farther away and plays some backwards |
 | BREAK: white keys | 16 slices; while holding one, for that key: K1 length, K2 pitch, K3 mode (loop, ping-pong, reverse, one shot), K4 decay |
-| Screen | The slice sounding is lit in the wave; the card lights on the beat; each break has its planet and sky; a padlock shows HOLD |
-| BREAK and PAD: black keys | Effects and voices (one-shots); SEL + first two: FX 49, FX 53 | A second press stops a sound |
+| HOME | BREAK (at power-on), PAD, BASS, round again |
+| BASS | A synthesised bass while playing: PRESETS picks one of five lines of the break (STRAIGHT hits with the kick; DEEP, SYNCO, ROLL, BOUNCE follow the chord), K2 its volume, white keys its chords |
+| Fills | BREAK or BASS: SELECT asks for one of five one-bar fills, played from the next bar on the same break. PRESETS in BREAK while playing: a fill, then the new break at the same tempo |
+| Screen | The slice sounding is lit in the wave; the card lights on the beat; each break has its own sky; a padlock shows HOLD |
+| BREAK and PAD: black keys | Effects and voices (one-shots); SEL + first two: FX 49, FX 53. A second press stops a sound |
 | K1-K4 | Break level, pad level, space, BPM |
 | PAD: white keys | Play the chord of the key's own note (Bb on the B key: D minor) |
 | PAD: SELECT | Chord type: m7 (the start), M7, m9, M9, 7, 9, sus2, sus4, add9, m11, 6, m, maj |

@@ -406,7 +406,117 @@ static uint32_t brk_off;                      /* sixteenths added to the clock's
 static int32_t resume_from = -1;              /* the chop just let go, waiting for the next sixteenth */
 static uint32_t resume_at, resume_seen;
 
+static volatile uint8_t brk_src;                /* which sixteenth of the break is being read: the bass's straight line */
 static volatile uint8_t brk_key;               /* which of the 16 slices is sounding: for the lights and the wave */
+
+/* ---- fills: a bar made of the break's own kick, snare and ghost note, then the break again. PRESETS while
+ * playing brings the new break in through one, at the same tempo ---- */
+#define NFILL 5
+static volatile uint8_t fill_req;            /* 1..NFILL: asked for, waiting for the bar line */
+static volatile uint8_t fill_on, fill_kind, fill_next;
+static float fill_read(float spb, uint32_t step, float x, uint32_t n16, float src)
+{
+    /* K kick, S snare, s soft snare, g ghost, r the snare twice */
+    static const char *const F[NFILL] = {"K.S.gggsSsSSg.Ks", "KgKgSgKgKgKgSggS", "S.ggK.sKgKsgS.SS",
+                                         "K.sSgsK.sSgsSsSS", "K..KS.g.ssSSrrrr"};
+    static const uint8_t KIT[NBREAKS][3] = {{0, 18, 3}, {6, 10, 2}, {2, 8, 8}, {2, 4, 5}, {0, 30, 7}};
+    uint32_t k = step % 16u;
+    char c = F[fill_kind % NFILL][k];
+    if (c == '.') return 0.0f;
+    int w = c == 'K' ? 0 : c == 'g' ? 2 : 1;
+    uint32_t at = st.scn < NBREAKS ? KIT[st.scn][w] : w == 0 ? 0u : w == 1 ? 4u : 2u;
+    at %= n16;
+    float g = c == 's' ? 0.55f : c == 'g' || c == 'r' ? 0.8f : 1.0f, L = spb;
+    if (c == 's' || c == 'r') g *= 0.7f + 0.3f * (float)k / 15.0f;
+    if (c == 'r') { L = spb * 0.5f; if (x >= L) x -= L; }
+    brk_key = (uint8_t)(at * 16u / n16);
+    brk_src = (uint8_t)at;
+    return read_at(piece((float)at * src, src, x)) * g * fm_clampf((L - x) / 40.0f, 0.0f, 1.0f);
+}
+
+/* ---- the bass, synthesised: line 0 hits with the break's kick, the others are two-bar lines on the chord ---- */
+static int32_t cur_chord = -1;
+#define NBASSL 5
+static volatile uint8_t bass_sel[NALL], bass_vol = 70;
+/* sixteenth, semitones over the root (99: the chord's third), length in sixteenths */
+typedef struct { uint8_t at; int8_t iv; uint8_t len; } bnote_t;
+static const bnote_t BLINE[NBREAKS][NBASSL - 1][9] = {
+    {   /* JUPITER */
+        {{0,0,12}, {16,0,8}, {24,7,8}},
+        {{0,0,3}, {3,0,3}, {10,7,4}, {16,0,3}, {19,99,3}, {26,10,4}},
+        {{0,0,2}, {2,0,2}, {6,12,2}, {8,0,4}, {16,0,2}, {18,0,2}, {22,7,2}, {24,10,6}},
+        {{0,0,2}, {4,12,2}, {10,0,3}, {14,7,2}, {16,0,2}, {20,12,2}, {26,10,2}, {30,7,2}},
+    },
+    {   /* MARS */
+        {{0,0,10}, {11,7,3}, {16,0,14}},
+        {{0,0,3}, {3,0,3}, {10,99,4}, {14,7,2}, {16,0,6}, {24,-2,4}, {28,0,4}},
+        {{0,0,2}, {3,12,2}, {6,0,4}, {12,7,4}, {16,0,3}, {20,99,2}, {23,7,3}, {26,10,2}, {28,12,4}},
+        {{0,0,4}, {7,12,1}, {8,0,2}, {14,10,2}, {16,0,4}, {23,12,1}, {24,7,3}, {28,99,3}},
+    },
+    {   /* VENUS */
+        {{0,0,14}, {16,-5,8}, {24,-2,8}},
+        {{0,0,6}, {7,0,3}, {12,7,4}, {18,10,4}, {23,7,3}, {28,99,4}},
+        {{0,0,3}, {4,0,1}, {6,7,3}, {10,10,3}, {16,12,4}, {22,10,2}, {24,7,3}, {28,99,4}},
+        {{0,0,2}, {6,0,2}, {8,12,2}, {14,0,2}, {16,0,2}, {22,7,2}, {24,12,2}, {30,10,2}},
+    },
+    {   /* SATURN */
+        {{0,0,16}, {16,7,6}, {24,0,8}},
+        {{0,0,4}, {6,0,2}, {10,7,5}, {16,99,4}, {22,0,3}, {26,-2,6}},
+        {{0,0,3}, {3,7,3}, {8,10,3}, {11,12,3}, {16,0,3}, {19,99,3}, {24,7,3}, {28,0,4}},
+        {{0,0,3}, {8,12,2}, {11,12,2}, {16,0,3}, {24,7,2}, {27,10,2}, {30,12,2}},
+    },
+    {   /* NEPTUNE */
+        {{0,0,8}, {10,0,6}, {16,99,8}, {26,7,6}},
+        {{0,0,3}, {3,0,5}, {11,12,3}, {16,0,3}, {19,10,5}, {27,7,5}},
+        {{0,0,2}, {2,12,2}, {5,0,3}, {10,7,2}, {13,10,3}, {16,0,2}, {18,12,2}, {21,99,3}, {26,7,6}},
+        {{0,0,2}, {6,12,2}, {10,0,2}, {12,0,2}, {16,0,2}, {22,12,2}, {26,7,2}, {28,10,4}},
+    },
+};
+static float bass_frame(float spb)
+{
+    /* where each break has its kick, a bit a sixteenth; a user's break: the quarters */
+    static const uint32_t KICKS[NBREAKS] = {0x01010001u, 0x10410041u, 0x0405u, 0x0C05u, 0x15551555u};
+    static float env, target, ph, inc = 0.0017f, to = 0.0017f;
+    static int32_t left, seen = -1, deg, type;
+    if (cur_chord >= 0) deg = cur_chord & 255, type = cur_chord >> 8 & 255;    /* the last chord stays */
+    uint32_t line = bass_sel[st.scn] % NBASSL;
+    int32_t root = 26 + (scale_note(deg) - 26) % 12;                            /* D1 .. Db2 */
+    if (!st.playing) { seen = -1; left = 0; target = 0.0f; }
+    else if (!line) {
+        int32_t at = (int32_t)(uint32_t)(song >> 32);
+        if (at != seen) {
+            seen = at;
+            uint32_t kicks = st.scn < NBREAKS ? KICKS[st.scn] : 0x11111111u;
+            if (kicks >> (brk_src & 31u) & 1u) {
+                to = inc = 440.0f * fm_exp2f((float)(root - 69) / 12.0f) / SR;
+                target = 1.0f;
+            }
+        }
+        target = flush(target * 0.99985f);
+    } else {
+        int32_t at = (int32_t)(uint32_t)(song >> 32);
+        if (at != seen) {
+            seen = at;
+            const bnote_t *n = BLINE[st.scn % NBREAKS][line - 1u];
+            for (int i = 0; i < 9; i++)
+                if (n[i].len && n[i].at == (uint32_t)at % 32u) {
+                    int iv = n[i].iv == 99 ? CHTYPE[type].iv[1] : n[i].iv;
+                    to = 440.0f * fm_exp2f((float)(root + iv - 69) / 12.0f) / SR;
+                    if (left <= 0) inc = to;                  /* a fresh note starts in tune; a tied one slides */
+                    left = (int32_t)((float)n[i].len * spb * 0.96f);
+                }
+        }
+        target = left > 0 ? 1.0f : 0.0f;
+        if (left > 0) left--;
+    }
+    inc += (to - inc) * 0.004f;
+    env = flush(env + (target - env) * (target > env ? 0.008f : 0.003f));
+    ph = FRAC(ph + inc);
+    if (env < 0.001f) return 0.0f;
+    float x = 2.4f * fm_sin_turns(ph);
+    x = x / (1.0f + fm_fabsf(x)) * 1.3f + 0.22f * fm_sin_turns(FRAC(2.0f * ph));
+    return x * env * (float)bass_vol * 0.0048f * (1.0f - 0.45f * fm_clampf(duck_env * 3.0f, 0.0f, 1.0f));
+}
 
 static float break_frame(float spb)
 {
@@ -431,6 +541,7 @@ static float break_frame(float spb)
     if (slice != was_slice) { was_slice = slice; held_pos = 0.0f; env = 1.0f; }
     if (slice >= 0) {                        /* a slice held: as its key says */
         brk_key = (uint8_t)slice;
+        brk_src = (uint8_t)((uint32_t)slice * n16 / 16u);
         const keyset_t *k = &kset[slice];
         float out = spb * (float)n16 / 16.0f * (float)k->len * 0.5f;
         float lsrc = cell * (float)k->len * 0.5f, ratio = fm_exp2f((float)k->pitch / 12.0f);
@@ -459,7 +570,9 @@ static float break_frame(float spb)
     }
     static uint32_t seen = ~0u, now, prev;
     static uint8_t now_rev, prev_rev;
+    if (fill_on) return fill_read(spb, step, x, n16, src);
     if (step != seen) { seen = step; prev = now % n16; prev_rev = now_rev; now = vary_pick(step, n16); now_rev = vary_rev; }
+    brk_src = (uint8_t)(now % n16);
     brk_key = (uint8_t)(now % n16 * 16u / n16);      /* where it is read from, jumps and all */
     float b = read_way((float)(now % n16) * src, src, x, now_rev);
     if (x < 64.0f) {                         /* crossfade from the previous sixteenth */
@@ -469,7 +582,6 @@ static float break_frame(float spb)
     return b;
 }
 
-static int32_t cur_chord = -1;
 /* ---- one-shots: effects and voices ---- */
 #define NSHOTV 3
 static struct { const uint8_t *d; uint32_t n; adpcm_t ad; float a, b, g, fade; uint8_t odd; } sh[NSHOTV];
@@ -622,7 +734,7 @@ static float intro_frame(void)
 /* one stereo frame at 22050 Hz */
 static void engine_frame(float *outl, float *outr)
 {
-    if (st.restart) { st.restart = 0; song = 0; cur_chord = -1; brk_off = 0; resume_from = -1; was_slice = -1; loop_at = loop_skip = -1; }
+    if (st.restart) { st.restart = 0; song = 0; cur_chord = -1; brk_off = 0; resume_from = -1; was_slice = -1; loop_at = loop_skip = -1; fill_on = fill_req = 0; }
     if (st.playing) { rec_frame(); loop_frame(); }
     brk_decode(8u);
     float spb = SR * 15.0f / st.bpm;               /* samples per sixteenth */
@@ -639,6 +751,7 @@ static void engine_frame(float *outl, float *outr)
 
     float b = 0.0f;
     if (st.playing || st.slice >= 0) b = break_frame(spb);
+    float bass = bass_frame(spb);
     b *= (float)st.brk_vol * 0.009f;
 
     const preset_t *p = &PRE[st.pad];
@@ -752,16 +865,30 @@ static void engine_frame(float *outl, float *outr)
     float wet2[2];
     PLAT_FAR(reverb)(pl * sp + bl * sb, pr * sp + br * sb, fb, damp, wet2);
     float wl = wet2[0], wr = wet2[1];
-    float l = bl + pl + e * 0.7f + wl * wet, r = br + pr + e * 0.7f + wr * wet;
+    float l = bl + pl + e * 0.7f + wl * wet + bass, r = br + pr + e * 0.7f + wr * wet + bass;
     *outl = l / (1.0f + 0.25f * fm_fabsf(l));
     *outr = r / (1.0f + 0.25f * fm_fabsf(r));
     if (st.playing) {
-        uint32_t before = (uint32_t)(song >> 37);
+        uint32_t before = (uint32_t)(song >> 36);
         song += (uint32_t)(4294967296.0f / spb);
-        if ((uint32_t)(song >> 37) != before && st.scn_next != st.scn) {
-            scene_enter(st.scn_next, 0);
-            song = 0;
-            brk_off = 0;
+        if ((uint32_t)(song >> 36) != before) {      /* the bar line */
+            if (fill_on) {
+                fill_on = 0;
+                if (st.scn_next != st.scn) {          /* the new break, at the tempo we were going */
+                    float keep = st.bpm;
+                    uint32_t old = st.scn;
+                    uint16_t own = scene[old].bpm;
+                    scene_enter(st.scn_next, 0);
+                    scene[old].bpm = own;
+                    st.bpm = keep;
+                    song = 0;
+                    brk_off = 0;
+                }
+            } else if (fill_req || st.scn_next != st.scn) {
+                fill_kind = fill_req ? (uint8_t)(fill_req - 1u) : fill_next++;
+                fill_req = 0;
+                fill_on = 1;
+            }
         }
     }
 }
