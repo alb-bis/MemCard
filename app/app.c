@@ -912,16 +912,21 @@ static void theme(void)
 #undef C
 }
 
-/* the battery as a life bar, three steps: green, yellow, red; 4: on USB power; -1: not read */
+/* the battery as a small life bar, three steps: green, yellow, red; cyan on USB power; empty: not
+   read. Centred on x 200 as the scene's name is on x 40, so the beats sit evenly between them */
 static void battery(int lv)
 {
-    int usb = lv == 4, n = usb ? 3 : lv < 0 ? 0 : lv;
-    uint16_t c = usb ? RGB(90, 220, 255) : n >= 3 ? RGB(80, 230, 110) : n == 2 ? RGB(255, 214, 50) : RGB(240, 60, 70);
-    cv_rect(188, 6, 44, 13, RGB(214, 208, 244));
-    cv_rect(190, 8, 42, 11, RGB(88, 76, 150));
-    cv_rect(190, 8, 40, 9, RGB(14, 10, 32));
-    for (int h = 0; h < 3; h++)
-        cv_rect(191 + h * 13, 9, 12, 7, h < n ? c : RGB(52, 44, 66));
+    static const uint8_t col[4][3] = {{255, 70, 70}, {255, 210, 40}, {70, 235, 110}, {80, 210, 255}};
+    int usb = lv == 4, n = usb ? 3 : lv < 0 ? 0 : lv > 3 ? 3 : lv;
+    const uint8_t *c = col[usb ? 3 : n ? n - 1 : 0];
+    int x = 186, y = 8, len = n * 8;
+    cv_rect(x, y, 28, 8, RGB(200, 200, 220));
+    cv_rect(x + 1, y + 1, 26, 6, RGB(10, 6, 24));
+    for (int k = 0; k < 4; k++) {            /* glossy: light above, a bright line, dark below */
+        int d = k == 1 ? 110 : 90 - k * 45;
+        cv_rect(x + 2, y + 2 + k, len, 1, RGB(clamp(c[0] + d, 0, 255), clamp(c[1] + d, 0, 255), clamp(c[2] + d, 0, 255)));
+    }
+    for (int h = 1; h < 3; h++) cv_rect(x + 1 + h * 8, y + 1, 1, 6, RGB(10, 6, 24));
 }
 
 static void draw(void)
@@ -943,11 +948,12 @@ static void draw(void)
     if (rec_arm) { count[5] = (char)('4' - ((uint32_t)(song >> 34) & 3u)); msg = 1; }
     const char *left = rec_arm ? count : msg ? ui.msg : head;
     int wide = ps_w(&FONT_S, left) > 66 || (!msg && ui.home != PG_PAD);   /* the planets all in one size */     /* room for the beats: a long name goes small, a long message covers them */
-    ps_text(8, wide ? 7 : 4, wide ? &FONT_XS : &FONT_S, left, msg ? HI : INK);
+    int lx = msg || rec_arm ? 8 : 40 - ps_w(wide ? &FONT_XS : &FONT_S, left) / 2;   /* the name: centred */
+    ps_text(lx < 4 ? 4 : lx, wide ? 7 : 4, wide ? &FONT_XS : &FONT_S, left, msg ? HI : INK);
     if (rec_arm || !msg || ps_w(&FONT_XS, left) <= 68) draw_beats();
     battery(plat_battery());
     if (st.rec || loop_n)                    /* a dot by the battery: red recording, dim when there is a loop */
-        cv_rect(178, 9, 7, 7, st.rec ? RGB(240, 60, 70) : SOFT);
+        cv_rect(230, 2, 5, 5, st.rec ? RGB(240, 60, 70) : SOFT);
     if (ui.hold) {                           /* HOLD: a padlock, gold */
         uint16_t g = RGB(255, 196, 16), d = RGB(150, 108, 10);
         cv_rect(167, 5, 5, 2, g); cv_rect(166, 6, 2, 5, g); cv_rect(171, 6, 2, 5, g);
