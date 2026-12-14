@@ -1,49 +1,53 @@
 # MemCard
 
-Firmware per l'M-VAVE FM-1: pad onirici in stile PS1 e break leggeri. Atmosferico e morbido.
+Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
-Stato: prototipo che gira nel simulatore di fm1-base. **Non ancora compilato né provato su un FM-1.**
+Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, but has **not been tried on a real device yet**.
 
 ## Idea
 
-- **Pad:** accordi con un dito dai campioni, con HOLD.
-- **Sub:** generato, segue la fondamentale.
-- **Ritmo:** break affettabili, batteria ben davanti ai pad.
-- **Spazio:** riverbero lungo e freeze.
-- **Grana:** campioni a 22,05 kHz mono in ADPCM.
+- **Pads:** one-finger chords played from samples, sequenced.
+- **Rhythm:** sliceable breaks, with the drums well in front of the pads.
+- **Space:** long reverb and freeze.
+- **Grain:** 22.05 kHz mono ADPCM samples.
 
-## Comandi
+## Controls
 
-| Comando | Funzione |
+| Control | Function |
 | --- | --- |
-| HOME / SEQ | Pagina BREAK / pagina PAD |
-| PLAY | Avvia e ferma |
-| BREAK: tasti bianchi | 16 slice (tenendone una: K1 lunghezza, K2 pitch) |
-| BREAK: tasti neri | R8, R16, R32, reverse, freeze, half, stop, gate, passa-basso, passa-alto, eco |
-| BREAK: ALGORITHM, K1-K4 | Cambia break; break, pad, spazio, grana |
-| PAD: ALGORITHM, tasti bianchi, REC | Sceglie la casella, ci mette un accordo, la svuota |
-| PAD: K1-K4 | Colore, movimento, spazio, grana |
-| SEL + K1 / K2 | Filtro dei pad / spazio |
+| HOME / SEQ | BREAK page / PAD page |
+| PLAY | Start and stop |
+| BREAK: white keys | 16 slices (while holding one: K1 length, K2 pitch) |
+| BREAK: black keys | R8, R16, R32, reverse, freeze, half, stop, gate, low-pass, high-pass, echo |
+| BREAK: ALGORITHM, K1-K4 | Change break; break level, pad level, space, grain |
+| PAD: ALGORITHM, white keys, REC | Select a step, put a chord in it, clear it |
+| PAD: K1-K4 | Colour, motion, space, grain |
+| SEL + K1 / K2 | Pad filter / space |
 
-## Break dell'utente
+## User breaks
 
-6 slot da 3,3 s al massimo, caricati via USB con la pagina in `web/` (Chrome o Edge, a riproduzione ferma).
-La pagina va servita in https o da localhost. Non ancora provata con un FM-1.
-`web/companion.js` e `web/fm1ports.js` vengono da fm1-base (MPL-2.0).
+6 slots of up to 3.3 s each, loaded over USB with the page in `web/` (Chrome or Edge, with playback stopped).
+The page has to be served over https or from localhost. Not yet tried with an FM-1.
+`web/companion.js` and `web/fm1ports.js` come from fm1-base (MPL-2.0).
 
-## Simulatore
+## Building
+
+GitHub Actions builds the firmware on every push (`.github/workflows/build.yml`). The `.fwsc` package is in the
+`firmware` artifact of the run.
+
+## Simulator
 
     git clone --recursive https://github.com/alb-bis/MemCard
     cd MemCard
     python3 base/tools/build.py app --host
-    app/build/host/memcard_host app/tests/demo.txt CARTELLA_OUTPUT
+    app/build/host/memcard_host app/tests/demo.txt OUTPUT_FOLDER
 
-## Da verificare
+## To verify
 
-- RAM per il riverbero, numero di voci, stereo sull'FM-1.
-- Spazio per i campioni (stima attuale: circa 380 KB).
-- Provenienza e diritti dei break in `samples/breaks/`: **da chiarire prima di rendere pubblico il repository**.
+- CPU load, reverb, number of voices and stereo on the FM-1.
+- Memory at the last build: app 263 KB, pool 298 of 336 KB.
+- Origin and rights of the breaks in `samples/breaks/`: **to be settled before the repository goes public**.
 
-## Bozza sonora
+## Audio sketch
 
-`python3 sketch/demo.py` scrive `build/demo.wav` (servono ffmpeg, numpy, scipy).
+`python3 sketch/demo.py` writes `build/demo.wav` (needs ffmpeg, numpy, scipy).
