@@ -1,5 +1,7 @@
 # MemCard
 
+Version **0.3** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
 Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, but has **not been tried on a real device yet**.
@@ -15,23 +17,23 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 
 | Control | Function |
 | --- | --- |
-| PRESETS | Scene (break, tempo, chord type, pad steps, space) |
-| ALGORITHM | BREAK page / PAD page (HOME also goes to BREAK) |
+| HOME | BREAK / PAD (same view) |
+| PRESETS | BREAK: scene. PAD: pad sound (Dream, Cream, Air, Glass, CFVA) |
 | PLAY | Start and stop |
 | BREAK: white keys | 16 slices (while holding one: K1 length, K2 pitch) |
 | BREAK: black keys | R8, R16, R32, reverse, freeze, half, stop, gate, low-pass, high-pass, echo |
-| BREAK: K1-K4 | Break level, pad level, space, BPM |
+| K1-K4 | Break level, pad level, space, BPM |
 | PAD: white keys | Play chords |
+| PAD: black keys | 5 effects, then 6 voices (one-shots) |
 | PAD: SELECT | Chord type: SCALE (in D minor), m7, M7, m9, M9, 7, 9, sus2, sus4, add9, m11, 6, m, maj |
-| PAD: K1-K4 | Colour, motion, space, BPM |
 | SEQ | Pad steps: black keys 1-4 pick a step, white keys put a chord in it, SELECT sets its type, REC clears it |
 | FX | Effects page (below) |
 | GLO | CPU now and peak, audio dropouts, version |
-| SEL + K1 / K2 | Pad filter / space |
+| SEL + K1-K4 | Pad filter, space, colour, motion |
 
 ## Scenes
 
-One per built-in break (4), then one for each loaded user slot. While playing, a new scene comes in at the next
+One per built-in break (5), then one for each loaded user slot. While playing, a new scene comes in at the next
 two-bar line. Edits to a scene (tempo, space, steps, chord type) last until power-off.
 
 Changing the tempo never changes the pitch of the break: it plays at its own speed, one sixteenth at a time.
@@ -66,7 +68,7 @@ GitHub Actions builds the firmware on every push (`.github/workflows/build.yml`)
 
 - CPU load, reverb, number of voices and stereo on the FM-1.
 - Memory: see the last build log.
-- Origin and rights of the breaks in `samples/breaks/`: **to be settled before the repository goes public**.
+- Sample origins and rights (`samples/CREDITS.md`): **to be settled before the repository goes public**.
 
 ## Audio sketch
 

@@ -8,7 +8,7 @@ import tempfile
 sr=22050;ROOT=Path(__file__).resolve().parent.parent;TMP=Path(tempfile.mkdtemp());rng=np.random.default_rng(5)
 size=0
 def load(n,dur=None):
-    src=str(ROOT/'samples'/('breaks' if 'DnB' in n else 'pads')/n)
+    src=str(ROOT/'samples'/('breaks' if n in ('Obsidian_168.wav','Frantic_180.wav') else 'pads')/n)
     global size
     subprocess.run(['ffmpeg','-v','error','-y','-i',src,'-ac','1','-ar','22050']+(['-t',str(dur)] if dur else [])+['-c:a','adpcm_ima_wav',str(TMP/'t.wav')],check=True)
     subprocess.run(['ffmpeg','-v','error','-y','-i',str(TMP/'t.wav'),'-c:a','pcm_s16le',str(TMP/'u.wav')],check=True)
@@ -19,7 +19,7 @@ def looped(x,start=.5,xf=.6):
 dream=looped(load('Dream_Pad_01_single_note.wav',3))
 cream=looped(load('Cream_Pad_01_single_note.wav',3.5))
 cf=load('CFVA_Single_Note_B_03.wav',3)
-b1=load('DnB_Beat_05_170BPM.wav');b2=load('DnB_Beat_01_175BPM.wav')
+b1=load('Obsidian_168.wav');b2=load('Frantic_180.wav')
 bpm=170;bar=240/bpm;N=int(sr*(16*bar+4))
 pad=np.zeros((N,2));dr=np.zeros((N,2));bell=np.zeros((N,2));sub=np.zeros(N)
 chords=[(38,[62,65,69,72,76]),(34,[58,62,65,69,72]),(31,[58,62,65,67,69]),(33,[57,60,64,67,71])]
@@ -43,11 +43,11 @@ for k in range(8):
         for j,(beat,i) in enumerate([(1.5,4),(3,2),(5.5,3)]):
             s=play(cf,2**((ch[i]-59)/12),int(1.3*sr),False);s=s*env(len(s),.01,.6)*.16
             add(bell,at+beat*bar/4,s,(1,.3) if j%2 else (.3,1))
-# beat: 2 bars per loop; the 175 one slowed down to 170
+# beat: 2 bars per loop; the 180 one slowed down to 170
 hp=butter(2,60,'highpass',fs=sr,output='sos')
 for k in range(2,8):
     x=b1 if k<5 else b2
-    s=play(x,1 if k<5 else 170/175,int(2*bar*sr),False)
+    s=play(x,1 if k<5 else 170/180,int(2*bar*sr),False)
     add(dr,k*2*bar,sosfilt(hp,s)*.55,(1,1))
 def verb(x,sec,mix):
     t=np.arange(int(sec*sr))/sr;o=x.copy();lp=butter(2,4500,fs=sr,output='sos')

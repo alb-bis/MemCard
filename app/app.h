@@ -7,6 +7,9 @@
 #define APP_NAME "MEMCARD"
 #define APP_SPLASH_RGB RGB(150, 120, 230)
 #define APP_BLOCK 256u
+#define APP_VERSION "0.3"
+#define APP_SPLASH                        /* a plain screen until the app's own intro, which has sound */
+void app_splash(void);
 
 enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_NOBJ };
 #define APP_STORE_MAP {0xFC000u, 0xDC000u}

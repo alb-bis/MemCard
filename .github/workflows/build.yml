@@ -37,6 +37,11 @@ jobs:
       - name: Build
         run: base/.venv/bin/python base/tools/build.py app
 
+      - name: Name the package after the version (app/app.h)
+        run: |
+          v=$(sed -n 's/^#define APP_VERSION "\(.*\)"/\1/p' app/app.h)
+          mv app/build/memcard.fwsc "app/build/memcard-$v.fwsc"
+
       - uses: actions/upload-artifact@v4
         with:
           name: firmware

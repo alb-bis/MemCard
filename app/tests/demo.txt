@@ -1,40 +1,14 @@
-# Pads, breaks, scenes, FX. Usage: app/build/host/memcard_host app/tests/demo.txt OUTPUT_FOLDER
-wait 500
+# Breaks, pads, one-shots. Usage: app/build/host/memcard_host app/tests/demo.txt OUTPUT_FOLDER
+wait 8300
 shot break.png
-wav demo.wav
-tap PLAY
-wait 3000
-key w4 down
-wait 700
-key w4 up
-key b0 down
-wait 700
-key b0 up
-turn ALGO 1
-wait 300
-key w2 down
-wait 600
-shot pad.png
-turn SELECT 3
-wait 800
-shot pad-type.png
-key w2 up
-tap SEQ
-wait 500
-shot seq.png
-tap FX
-tapkey b0
-wait 800
-shot fx.png
-tapkey 26
-tap GLO
-wait 2200
-shot glo.png
 tap HOME
-turn PRESET 1
-wait 6000
-shot scene2.png
-turn K4 -40
-wait 3000
-shot slow.png
-wavstop
+wait 400
+shot pad.png
+key w0 down
+wait 800
+shot pad-play.png
+key w0 up
+tap HOME
+tap SEQ
+wait 300
+shot seq.png
