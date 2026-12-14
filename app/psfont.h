@@ -50,12 +50,13 @@ static void ps_pass(int32_t x, int32_t y, int big, const char *s, uint16_t top, 
     }
 }
 
-#define PS_FAINT RGB(84, 78, 118)
+static uint16_t INK, SOFT, HI, LINE, TLOW, TSHADE, TFAINT;   /* theme() sets them */
+#define PS_FAINT TFAINT
 static void ps_text(int32_t x, int32_t y, const felucca_font_t *f, const char *s, uint16_t c)
 {
     int big = f == &FONT_S;
     y += big ? 3 : 2;
-    uint16_t low = c == RGB(232, 228, 250) ? RGB(178, 164, 244) : c == RGB(255, 170, 120) ? RGB(255, 122, 104) : c;
-    if (c != C_BLACK && c != PS_FAINT) ps_pass(x + 1, y + 1 + big, big, s, RGB(62, 40, 128), RGB(62, 40, 128));
+    uint16_t low = c == INK ? TLOW : c;
+    if (c != C_BLACK && c != PS_FAINT) ps_pass(x + 1, y + 1 + big, big, s, TSHADE, TSHADE);
     ps_pass(x, y, big, s, c, low);
 }

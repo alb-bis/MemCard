@@ -51,7 +51,7 @@ static struct {
     volatile uint8_t pad;                /* the pad sound */
     volatile int8_t shot;                /* a one-shot asked for, -1 none */
     volatile uint8_t brk_vol, pad_vol, color, motion, space;   /* 0..100 */
-    volatile uint8_t djf[2];             /* DJ filter of the break and of the pads: 50 off, below low-pass, above high-pass */
+    volatile uint8_t djf[4];             /* DJ filters (SEL: break and pads): 50 off, below low-pass, above high-pass */
     volatile int32_t audition;           /* chord held by hand: degree | type << 8, -1 none */
     volatile uint8_t restart;
     volatile uint8_t intro;              /* the intro is on */
@@ -628,10 +628,10 @@ static float shots_frame(void)
 /* ---- EQ (EDIT page): low, mid, high for the break and for the pads. 0..100, 50 = flat (the sound untouched),
  * 0 takes the band out, 100 = +12 dB ---- */
 enum { EQ_LOW, EQ_MID, EQ_HIGH, NEQ };
-static volatile uint8_t eq_v[NT][NEQ] = {{50, 50, 50}, {50, 50, 50}};
+static volatile uint8_t eq_v[NT][NEQ] = {{50, 50, 50}, {50, 50, 50}, {50, 50, 50}, {50, 50, 50}};
 static void eq_process(int i, float *l, float *r)
 {
-    static float g[NT][NEQ] = {{1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}, lo[NT][2], up[NT][2];
+    static float g[NT][NEQ] = {{1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}, lo[NT][2], up[NT][2];
     for (int k = 0; k < NEQ; k++) {
         int v = eq_v[i][k];
         float to = v <= 50 ? (float)v * 0.02f : 1.0f + (float)(v - 50) * 0.06f;
@@ -693,7 +693,7 @@ static void loop_frame(void)
 /* DJ filter, one knob: 50 off, down to 0 closes a low-pass (150 Hz), up to 100 opens a high-pass (4 kHz) */
 static void dj_process(int i, float *l, float *r)
 {
-    static float z[NT][2][2], pos[NT] = {50.0f, 50.0f};
+    static float z[NT][2][2], pos[NT] = {50.0f, 50.0f, 50.0f, 50.0f};
     pos[i] += ((float)st.djf[i] - pos[i]) * 0.003f;
     float p = pos[i];
     if (p > 49.5f && p < 50.5f) { z[i][0][0] = z[i][0][1] = z[i][1][0] = z[i][1][1] = 0.0f; return; }
@@ -813,9 +813,8 @@ static void engine_frame(float *outl, float *outr)
     float g = (float)st.pad_vol * 0.0011f * duck;
     pl = tl * g * (1.0f - trem * (0.5f + 0.5f * lfo));       /* both sides breathe together */
     pr = tr * g * (1.0f - trem * (0.5f + 0.5f * lfo));
-    float shot = shots_frame() * 0.4f;           /* through the PAD effects and reverb, never ducked */
-    pl += shot;
-    pr += shot;
+    float sl = shots_frame() * 0.4f, sr = sl;    /* their own channel on FX and EDIT, never ducked */
+    float ql = bass, qr = bass;
 
     float t16;
     if (st.playing)
@@ -827,45 +826,51 @@ static void engine_frame(float *outl, float *outr)
     }
     fx_ramp();
     float bl = b, br = b;
-    fx_process(T_BREAK, &bl, &br, t16, spb);
-    fx_process(T_PAD, &pl, &pr, t16, spb);
-    eq_process(T_BREAK, &bl, &br);
-    eq_process(T_PAD, &pl, &pr);
-    dj_process(T_BREAK, &bl, &br);
-    dj_process(T_PAD, &pl, &pr);
+    float *ch[NT][2] = {{&bl, &br}, {&pl, &pr}, {&ql, &qr}, {&sl, &sr}};
+    for (int i = 0; i < NT; i++) {
+        fx_process(i, ch[i][0], ch[i][1], t16, spb);
+        eq_process(i, ch[i][0], ch[i][1]);
+        dj_process(i, ch[i][0], ch[i][1]);
+    }
 
     /* delay: dotted eighth */
     uint32_t dly = (uint32_t)(spb * 3.0f);
     if (dly > 8191u) dly = 8191u;
     float e = FROM16(echo[(ei - dly) & 8191u]);
-    float in = 0.5f * ((bl + br) * fx_dl[T_BREAK] + (pl + pr) * fx_dl[T_PAD]);
+    float in = 0.0f;
+    for (int i = 0; i < NT; i++) in += 0.5f * (*ch[i][0] + *ch[i][1]) * fx_dl[i];
     echo[ei & 8191u] = TO16(in + e * 0.5f);
     ei++;
 
     /* reverb; FREEZE holds the tail and lets nothing new in from the frozen part */
-    float zb = fxg[T_BREAK][FX_FREEZE], zp = fxg[T_PAD][FX_FREEZE], frz = zb > zp ? zb : zp;
-    float rk = fxg[T_BREAK][FX_REVERB] > fxg[T_PAD][FX_REVERB] ? fxg[T_BREAK][FX_REVERB] : fxg[T_PAD][FX_REVERB];
+    float frz = 0.0f, rk = 0.0f;
+    for (int i = 0; i < NT; i++) {
+        if (fxg[i][FX_FREEZE] > frz) frz = fxg[i][FX_FREEZE];
+        if (fxg[i][FX_REVERB] > rk) rk = fxg[i][FX_REVERB];
+    }
     float fb = 0.70f + 0.0026f * (float)st.space, wet = 0.012f * (float)st.space, damp = 0.75f;
     if (wet < 0.5f * rk) wet = 0.5f * rk;
     if (wet < 0.6f * frz) wet = 0.6f * frz;
     fb += (0.999f - fb) * frz;
     damp += (1.0f - damp) * frz;
     static uint32_t caught[NT];              /* FREEZE first takes in two sixteenths, loud, then closes */
-    float sb = 0.08f * fx_rv[T_BREAK] + 0.3f * fxg[T_BREAK][FX_REVERB], sp = fx_rv[T_PAD];
-    if (!(fx_mask[T_BREAK] & 1u << FX_FREEZE)) caught[T_BREAK] = 0;
-    else if (caught[T_BREAK] < (uint32_t)(2.0f * spb)) { caught[T_BREAK]++; sb = 0.4f; }
-    else sb *= 1.0f - zb;
-    if (!(fx_mask[T_PAD] & 1u << FX_FREEZE)) caught[T_PAD] = 0;
-    else if (caught[T_PAD] < (uint32_t)(2.0f * spb)) caught[T_PAD]++;
-    else sp *= 1.0f - zp;
+    float send[NT];
+    for (int i = 0; i < NT; i++) {
+        send[i] = i == T_BREAK ? 0.08f * fx_rv[i] + 0.3f * fxg[i][FX_REVERB] : fx_rv[i];
+        if (!(fx_mask[i] & 1u << FX_FREEZE)) caught[i] = 0;
+        else if (caught[i] < (uint32_t)(2.0f * spb)) { caught[i]++; if (i == T_BREAK) send[i] = 0.4f; }
+        else send[i] *= 1.0f - fxg[i][FX_FREEZE];
+    }
     float it = st.intro ? intro_frame() : 0.0f;
     if (st.intro) { fb = 0.86f; wet = 0.8f; }
     pl += it;
     pr += it;
+    float rl = 0.0f, rr = 0.0f;
+    for (int i = 0; i < NT; i++) rl += *ch[i][0] * send[i], rr += *ch[i][1] * send[i];
     float wet2[2];
-    PLAT_FAR(reverb)(pl * sp + bl * sb, pr * sp + br * sb, fb, damp, wet2);
+    PLAT_FAR(reverb)(rl, rr, fb, damp, wet2);
     float wl = wet2[0], wr = wet2[1];
-    float l = bl + pl + e * 0.7f + wl * wet + bass, r = br + pr + e * 0.7f + wr * wet + bass;
+    float l = bl + pl + ql + sl + e * 0.7f + wl * wet, r = br + pr + qr + sr + e * 0.7f + wr * wet;
     *outl = l / (1.0f + 0.25f * fm_fabsf(l));
     *outr = r / (1.0f + 0.25f * fm_fabsf(r));
     if (st.playing) {

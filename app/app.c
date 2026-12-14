@@ -43,7 +43,7 @@ void app_init(void)
     scenes_init();
     st.slice = -1; st.audition = -1; st.shot = -1;
     for (int k = 0; k < 16; k++) kset[k] = (keyset_t){2, 0, KM_LOOP, 0};
-    st.djf[0] = st.djf[1] = 50;
+    for (int i = 0; i < NT; i++) st.djf[i] = 50;
     st.brk_vol = 80; st.pad_vol = 70; st.color = 70; st.motion = 30;
     st.bpm = 0.0f; st.space = scene[0].space;      /* 0: scene 1 takes its break's own tempo */
     scene_enter(1, 1);                             /* power-on: scene 2, MARS */
@@ -122,12 +122,14 @@ static struct saved {
     keyset_t kset[16];
     int8_t loop_slice[NLOOP], loop_shot[NLOOP];
     int16_t loop_chord[NLOOP];
-    uint32_t loop_n, fx_lat[NT];
-    uint8_t fx_am[NT][NAM], eq[NT][NEQ], djf[NT];
+    uint32_t loop_n, fx_lat[2];
+    uint8_t fx_am[2][NAM], eq[2][NEQ], djf[2];
     uint8_t scn, pad, brk_vol, pad_vol, color, motion, vary;
     int8_t oct;
     uint8_t shape[NSHAPE];                   /* added in 0.8: an older save stops before it */
     uint8_t bass_sel[NALL], bass_vol;        /* added in 0.9.1: the same */
+    uint32_t x_lat[NT - 2];                  /* added in 0.9.2: bass and one-shot channels */
+    uint8_t x_am[NT - 2][NAM], x_eq[NT - 2][NEQ], x_djf[NT - 2];
 } sv;
 _Static_assert(sizeof(struct saved) <= PLAT_STORE_MAX, "the saved state must fit one object");
 
@@ -144,10 +146,12 @@ static void state_save(void)
     }
     sv.loop_n = loop_n;
     for (int i = 0; i < NT; i++) {
-        sv.fx_lat[i] = ui.fx_lat[i];
-        sv.djf[i] = st.djf[i];
-        for (int k = 0; k < NAM; k++) sv.fx_am[i][k] = fx_am[i][k];
-        for (int k = 0; k < NEQ; k++) sv.eq[i][k] = eq_v[i][k];
+        uint32_t *lat = i < 2 ? &sv.fx_lat[i] : &sv.x_lat[i - 2];
+        uint8_t *am = i < 2 ? sv.fx_am[i] : sv.x_am[i - 2], *q = i < 2 ? sv.eq[i] : sv.x_eq[i - 2];
+        *lat = ui.fx_lat[i];
+        *(i < 2 ? &sv.djf[i] : &sv.x_djf[i - 2]) = st.djf[i];
+        for (int k = 0; k < NAM; k++) am[k] = fx_am[i][k];
+        for (int k = 0; k < NEQ; k++) q[k] = eq_v[i][k];
     }
     sv.scn = st.scn_next; sv.pad = st.pad; sv.oct = st.oct; sv.vary = st.vary;
     sv.brk_vol = st.brk_vol; sv.pad_vol = st.pad_vol; sv.color = st.color; sv.motion = st.motion;
@@ -161,8 +165,9 @@ static void state_load(void)                 /* nothing saved (or another layout
 {
     int n = plat_store_load(OBJ_SETTINGS, &sv, sizeof sv);
     int v8 = (int)__builtin_offsetof(struct saved, shape), v9 = (int)__builtin_offsetof(struct saved, bass_sel);
-    if ((n != (int)sizeof sv && n != v8 && n != v9) || sv.magic != SAVE_MAGIC) return;
-    if (n == (int)sizeof sv) {
+    int v91 = (int)__builtin_offsetof(struct saved, x_lat);
+    if ((n != (int)sizeof sv && n != v8 && n != v9 && n != v91) || sv.magic != SAVE_MAGIC) return;
+    if (n >= v91) {
         for (uint32_t i = 0; i < NALL; i++) bass_sel[i] = sv.bass_sel[i];
         bass_vol = sv.bass_vol;
     }
@@ -174,11 +179,13 @@ static void state_load(void)                 /* nothing saved (or another layout
         loop[i].slice = sv.loop_slice[i]; loop[i].shot = sv.loop_shot[i]; loop[i].chord = sv.loop_chord[i];
     }
     loop_n = sv.loop_n;
-    for (int i = 0; i < NT; i++) {
-        ui.fx_lat[i] = sv.fx_lat[i];
-        st.djf[i] = sv.djf[i];
-        for (int k = 0; k < NAM; k++) fx_am[i][k] = sv.fx_am[i][k];
-        for (int k = 0; k < NEQ; k++) eq_v[i][k] = sv.eq[i][k];
+    int full = n == (int)sizeof sv;
+    for (int i = 0; i < (full ? NT : 2); i++) {
+        const uint8_t *am = i < 2 ? sv.fx_am[i] : sv.x_am[i - 2], *q = i < 2 ? sv.eq[i] : sv.x_eq[i - 2];
+        ui.fx_lat[i] = i < 2 ? sv.fx_lat[i] : sv.x_lat[i - 2];
+        st.djf[i] = i < 2 ? sv.djf[i] : sv.x_djf[i - 2];
+        for (int k = 0; k < NAM; k++) fx_am[i][k] = am[k];
+        for (int k = 0; k < NEQ; k++) eq_v[i][k] = q[k];
     }
     st.pad = sv.pad < NPRE ? sv.pad : 0; st.oct = sv.oct; st.vary = sv.vary;
     st.brk_vol = sv.brk_vol; st.pad_vol = sv.pad_vol; st.color = sv.color; st.motion = sv.motion;
@@ -200,7 +207,9 @@ static void fx_send(void)
 static uint32_t fx_shown(void)               /* what is on for the chosen target (ALL: on both) */
 {
     if (ui.fx_to < NT) return ui.fx_lat[ui.fx_to] | ui.fx_held;
-    return (ui.fx_lat[T_BREAK] & ui.fx_lat[T_PAD]) | ui.fx_held;
+    uint32_t all = ~0u;
+    for (int i = 0; i < NT; i++) all &= ui.fx_lat[i];
+    return all | ui.fx_held;
 }
 
 static void fx_keys(uint32_t keys)
@@ -260,8 +269,8 @@ static void page(uint8_t p)                  /* keys already down do not count a
     if (p == PG_BREAK || p == PG_PAD || p == PG_BASS) ui.home = p;
     st.slice = -1;
     if (!ui.hold) st.audition = -1;
-    if (p == PG_FX) ui.fx_to = ui.home == PG_PAD ? T_PAD : T_BREAK;   /* open on what you were playing */
-    if (p == PG_EQ) ui.eq_to = ui.home == PG_PAD ? T_PAD : T_BREAK;
+    if (p == PG_FX) ui.fx_to = ui.home == PG_PAD ? T_PAD : ui.home == PG_BASS ? T_BASS : T_BREAK;   /* open on what you were playing */
+    if (p == PG_EQ) ui.eq_to = ui.home == PG_PAD ? T_PAD : ui.home == PG_BASS ? T_BASS : T_BREAK;
     ui.fx_held = 0;
     fx_send();
     ui.keys = plat_keys();
@@ -473,7 +482,7 @@ static void input(void)
     ui.btn = btn;
 
     uint32_t lit = btn | (st.playing ? 1u << B_PLAY : 0u), klit = keys;
-    if (ui.fx_lat[0] | ui.fx_lat[1] | ui.fx_held) lit |= 1u << B_FX;
+    if (ui.fx_lat[0] | ui.fx_lat[1] | ui.fx_lat[2] | ui.fx_lat[3] | ui.fx_held) lit |= 1u << B_FX;
     for (int i = 0; i < NT; i++)             /* EDIT lit: the EQ is not flat */
         for (int k = 0; k < NEQ; k++)
             if (eq_v[i][k] != 50) lit |= 1u << B_EDIT;
@@ -499,10 +508,7 @@ static void center(int32_t x, int32_t y, int32_t w, const felucca_font_t *f, con
     ps_text(x + (w - ps_w(f, s)) / 2, y, f, s, c);
 }
 
-#define INK RGB(232, 228, 250)
-#define SOFT RGB(130, 122, 165)
-#define HI RGB(255, 170, 120)
-#define LINE RGB(52, 46, 82)
+
 
 static void draw_break_wave(void)            /* the 16 slices */
 {
@@ -546,14 +552,36 @@ static void draw_pad_wave(void)              /* the pad sample, with the playhea
 static void draw_bass(void)                  /* the line's two bars, note by note; line 0 is the break's own shape */
 {
     uint32_t line = bass_sel[st.scn] % NBASSL, step = (uint32_t)(song >> 32) % 32u;
-    if (!line) draw_break_wave();
-    else
-        for (int i = 0; i < 9; i++) {
-            const bnote_t *n = &BLINE[st.scn % NBREAKS][line - 1u][i];
-            if (!n->len) continue;
-            int iv = n->iv == 99 ? 3 : n->iv, on = st.playing && step >= n->at && step < (uint32_t)n->at + n->len;
-            cv_rect(8 + n->at * 7, 19 - iv, n->len * 7 - 1, 4, on ? HI : SOFT);
+    {                                        /* each note a wave, tighter the higher; the sounding one runs */
+        static const uint32_t KICKS[NBREAKS] = {0x01010001u, 0x10410041u, 0x04050405u, 0x0C050C05u, 0x15551555u};
+        uint32_t scn = st.scn % NBREAKS;
+        bnote_t list[32];
+        int n = 0;
+        if (line) {
+            for (int i = 0; i < 9; i++)
+                if (BLINE[scn][line - 1u][i].len) list[n++] = BLINE[scn][line - 1u][i];
+        } else
+            for (int k = 0; k < 32; k++)
+                if (KICKS[scn] >> k & 1u) list[n++] = (bnote_t){(uint8_t)k, 0, 2};
+        cv_rect(8, 15, 224, 1, LINE);
+        for (int i = 0; i < n; i++) {
+            const bnote_t *q = &list[i];
+            int iv = q->iv == 99 ? 3 : q->iv, len = q->len * 7 - 1;
+            int on = st.playing && step >= q->at && step < (uint32_t)q->at + q->len;
+            float f = 0.55f * fm_exp2f((float)iv / 12.0f) / 6.2831853f;
+            float run = on ? (float)(plat_ms() % 1000u) * 0.003f : 0.0f;
+            int prev = 0;
+            for (int d = 0; d < len && q->at * 7 + d < 224; d++) {
+                int h = 13 - d * 6 / (len + 1);
+                if (d < 3) h = h * (d + 1) / 4;
+                float ph = (float)d * f + 4.0f - run;
+                int y = (int)((float)h * fm_sin_turns(ph - (float)(int)ph));
+                int lo = y < prev ? y : prev, hi = y < prev ? prev : y;
+                cv_rect(8 + q->at * 7 + d, 15 + lo, 1, hi - lo + 2, on ? INK : HI);
+                prev = y;
+            }
         }
+    }
     char t[20] = "BASS: ";
     cat(t, BASSN[line]);
     ps_text(8, 29, &FONT_XS, t, HI);
@@ -570,7 +598,7 @@ static void draw_bottom(void)
         uint32_t t = plat_ms() % 900u;
         int32_t k = (int32_t)(t < 450u ? t : 900u - t) * 256 / 450;            /* 0..256 and back */
         int32_t x = 232 - ps_w(&FONT_XS, h);
-        ps_text(x, 29, &FONT_XS, h, RGB(130 + (102 * k >> 8), 122 + (106 * k >> 8), 165 + (85 * k >> 8)));
+        ps_text(x, 29, &FONT_XS, h, k > 128 ? INK : SOFT);
     }
     const char *const KN[4] = {"BREAK", ui.page == PG_BASS ? "BASS" : "PAD", "SPACE", "BPM"};
     static const char *const SN[NSHAPE] = {"ATTACK", "RELEASE", "TONE", "PUMP", "WOBBLE", "TREMOLO", "RATE", "SWEEP"};
@@ -578,7 +606,12 @@ static void draw_bottom(void)
     const int32_t v[4] = {st.brk_vol, ui.page == PG_BASS ? bass_vol : st.pad_vol, st.space, ((int32_t)st.bpm - 80) * 100 / 140};
     for (int i = 0; i < 4; i++) {
         int32_t x = 4 + i * 59;
-        center(x, 40, 55, &FONT_XS, shaping ? SN[at + i] : KN[i], SOFT);
+        if (i == 3 && !shaping) {             /* the tempo by its name */
+            char t[12] = "BPM ";
+            num(t + 4, (int32_t)st.bpm);
+            center(x, 40, 55, &FONT_XS, t, st.playing ? HI : SOFT);
+        } else
+            center(x, 40, 55, &FONT_XS, shaping ? SN[at + i] : KN[i], SOFT);
         cv_rect(x + 2, 52, 51, 4, LINE);
         cv_rect(x + 2, 52, 51 * (shaping ? shape[at + i] : v[i]) / 100, 4, HI);
     }
@@ -659,7 +692,7 @@ static void draw_menu(void)                  /* over the picture, a window as th
         int32_t ry = y + 28 + r * 18;
         char t[20] = "";
         if (mn.kind == MN_SCENE) {
-            t[0] = 'S'; num(t + 1, i + 1); cat(t, "  "); cat(t, brk_name((uint32_t)i));
+            cat(t, brk_name((uint32_t)i));
         } else
             cat(t, mn.kind == MN_PAD ? PRE[i].name : mn.kind == MN_TYPE ? CHTYPE[i].name : mn.kind == MN_BASS ? BASSN[i]
                    : mn.kind == MN_FILL ? FILLN[i] : MODE[i]);
@@ -706,13 +739,13 @@ static void draw_body(void)
 /* FX page: all 27 keys, in three columns of nine, in key order; drawn in two bands of 120 rows */
 static void draw_fx(void)
 {
-    static const char *const TO[NT + 1] = {"BREAK", "PAD", "ALL"};
+    static const char *const TO[NT + 1] = {"BREAK", "PAD", "BASS", "FX", "ALL"};
     static const char *const KEY[12] = {"F", "F#", "G", "Ab", "A", "Bb", "B", "C", "C#", "D", "Eb", "E"};
     static const char *const NAME[NFX] = {"CHORUS", "FLANGER", "PHASER", "DRIVE", "CRUSH", "REVERB", "DELAY",
         "LOWPASS", "HIPASS", "GATE 8", "GATE 16", "PUMP", "TREMOLO", "AUTOPAN", "VIBRATO", "WAH", "SWEEP",
         "FREEZE", "HALF", "RADIO", "ROLL 8", "ROLL 16", "REVERSE", "TAPESTP", "GATE 3", "MUTE"};
     static const char *const AM[NAM] = {"CHORUS", "REVERB", "DELAY", "DRIVE"};
-    const uint16_t tc[NT + 1] = {HI, RGB(170, 140, 255), INK};
+    const uint16_t tc[NT + 1] = {HI, RGB(170, 255, 130), RGB(255, 206, 60), RGB(170, 140, 255), INK};
     uint16_t col = tc[ui.fx_to];
     uint32_t on = fx_shown();
     char t[8];
@@ -720,10 +753,10 @@ static void draw_fx(void)
         int32_t o = -120 * band;
         cv_begin(240, 120, C_BLACK);
         for (int i = 0; i <= NT; i++) {
-            int32_t x = 4 + 60 * i;
-            if (i == ui.fx_to) cv_rect(x, o + 2, 54, 20, tc[i]);
-            else cv_rect(x, o + 20, 54, 2, LINE);
-            center(x, o + 7, 54, &FONT_XS, TO[i], i == ui.fx_to ? C_BLACK : SOFT);
+            int32_t x = 2 + 48 * i;
+            if (i == ui.fx_to) cv_rect(x, o + 2, 45, 20, tc[i]);
+            else cv_rect(x, o + 20, 45, 2, LINE);
+            center(x, o + 7, 45, &FONT_XS, TO[i], i == ui.fx_to ? C_BLACK : SOFT);
         }
         for (int i = 0; i < NKEYS; i++) {
             int32_t x = 2 + 80 * (i / 9), y = o + 26 + 18 * (i % 9);
@@ -748,18 +781,18 @@ static void draw_fx(void)
 /* EQ page: three faders; ALL shows the break's values */
 static void draw_eq(void)
 {
-    static const char *const TO[NT + 1] = {"BREAK", "PAD", "ALL"};
+    static const char *const TO[NT + 1] = {"BREAK", "PAD", "BASS", "FX", "ALL"};
     static const char *const N[NEQ] = {"LOW", "MID", "HIGH"};
-    const uint16_t tc[NT + 1] = {HI, RGB(170, 140, 255), INK};
+    const uint16_t tc[NT + 1] = {HI, RGB(170, 255, 130), RGB(255, 206, 60), RGB(170, 140, 255), INK};
     char t[8];
     for (int band = 0; band < 2; band++) {
         int32_t o = -120 * band;
         cv_begin(240, 120, C_BLACK);
         for (int i = 0; i <= NT; i++) {
-            int32_t x = 4 + 60 * i;
-            if (i == ui.eq_to) cv_rect(x, o + 2, 54, 20, tc[i]);
-            else cv_rect(x, o + 20, 54, 2, LINE);
-            center(x, o + 7, 54, &FONT_XS, TO[i], i == ui.eq_to ? C_BLACK : SOFT);
+            int32_t x = 2 + 48 * i;
+            if (i == ui.eq_to) cv_rect(x, o + 2, 45, 20, tc[i]);
+            else cv_rect(x, o + 20, 45, 2, LINE);
+            center(x, o + 7, 45, &FONT_XS, TO[i], i == ui.eq_to ? C_BLACK : SOFT);
         }
         for (int k = 0; k < NEQ; k++) {
             int32_t x = 20 + 72 * k, v = eq_v[ui.eq_to < NT ? ui.eq_to : 0][k];
@@ -865,8 +898,35 @@ void app_splash(void)                        /* the intro's first frame, so noth
     for (int y = 0; y < 240; y += 4) lcd_fill(0, (uint32_t)y, 240, 2, RGB(189, 166, 241));
 }
 
+/* HOME's three pages have a colour each: BREAK violet and orange, PAD mint, BASS gold */
+static void theme(void)
+{
+    static const uint8_t P[3][7][3] = {
+        {{232,228,250},{130,122,165},{255,170,120},{52,46,82},{178,164,244},{62,40,128},{84,78,118}},
+        {{232,255,232},{90,160,100},{170,255,130},{26,66,38},{164,232,170},{18,84,44},{66,112,76}},
+        {{255,246,218},{176,136,56},{255,206,60},{72,52,14},{244,212,130},{104,66,6},{122,98,50}}};
+    int flat = ui.page == PG_FX || ui.page == PG_EQ || ui.page == PG_GLO || ui.page == PG_SEQ;
+    int k = flat ? 0 : ui.home == PG_PAD ? 1 : ui.home == PG_BASS ? 2 : 0;
+#define C(j) RGB(P[k][j][0], P[k][j][1], P[k][j][2])
+    INK = C(0); SOFT = C(1); HI = C(2); LINE = C(3); TLOW = C(4); TSHADE = C(5); TFAINT = C(6);
+#undef C
+}
+
+/* the battery as a life bar, three steps: green, yellow, red; 4: on USB power; -1: not read */
+static void battery(int lv)
+{
+    int usb = lv == 4, n = usb ? 3 : lv < 0 ? 0 : lv;
+    uint16_t c = usb ? RGB(90, 220, 255) : n >= 3 ? RGB(80, 230, 110) : n == 2 ? RGB(255, 214, 50) : RGB(240, 60, 70);
+    cv_rect(188, 6, 44, 13, RGB(214, 208, 244));
+    cv_rect(190, 8, 42, 11, RGB(88, 76, 150));
+    cv_rect(190, 8, 40, 9, RGB(14, 10, 32));
+    for (int h = 0; h < 3; h++)
+        cv_rect(191 + h * 13, 9, 12, 7, h < n ? c : RGB(52, 44, 66));
+}
+
 static void draw(void)
 {
+    theme();
     char t[16], head[24] = "";
     if (ui.page == PG_FX) { draw_fx(); return; }
     if (ui.page == PG_GLO) { draw_glo(); return; }
@@ -875,24 +935,19 @@ static void draw(void)
         if (ui.hold && st.audition >= 0) chord_name(head, st.audition & 255, st.audition >> 8);
         else cat(head, CHTYPE[scene[st.scn].ltype].name);
     else {
-        cat(head, "S");
-        num(t, st.scn + 1);
-        cat(head, t);
-        cat(head, " ");
         cat(head, brk_name(st.scn));
     }
     cv_begin(240, 24, C_BLACK);
-    num(t, (int32_t)st.bpm);
     int msg = plat_ms() < ui.msg_until;
     char count[8] = "REC  4";
     if (rec_arm) { count[5] = (char)('4' - ((uint32_t)(song >> 34) & 3u)); msg = 1; }
     const char *left = rec_arm ? count : msg ? ui.msg : head;
-    int wide = ps_w(&FONT_S, left) > 66;     /* room for the beats: a long name goes small, a long message covers them */
+    int wide = ps_w(&FONT_S, left) > 66 || (!msg && ui.home != PG_PAD);   /* the planets all in one size */     /* room for the beats: a long name goes small, a long message covers them */
     ps_text(8, wide ? 7 : 4, wide ? &FONT_XS : &FONT_S, left, msg ? HI : INK);
     if (rec_arm || !msg || ps_w(&FONT_XS, left) <= 68) draw_beats();
-    ps_text(232 - ps_w(&FONT_S, t), 4, &FONT_S, t, st.playing ? HI : SOFT);
-    if (st.rec || loop_n)                    /* a dot by the tempo: red recording, dim when there is a loop */
-        cv_rect(232 - ps_w(&FONT_S, t) - 14, 9, 7, 7, st.rec ? RGB(240, 60, 70) : SOFT);
+    battery(plat_battery());
+    if (st.rec || loop_n)                    /* a dot by the battery: red recording, dim when there is a loop */
+        cv_rect(178, 9, 7, 7, st.rec ? RGB(240, 60, 70) : SOFT);
     if (ui.hold) {                           /* HOLD: a padlock, gold */
         uint16_t g = RGB(255, 196, 16), d = RGB(150, 108, 10);
         cv_rect(167, 5, 5, 2, g); cv_rect(166, 6, 2, 5, g); cv_rect(171, 6, 2, 5, g);

@@ -1,6 +1,6 @@
 # MemCard
 
-Version **0.9.1** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+Version **0.9.2** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
@@ -28,6 +28,7 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | HOME | BREAK (at power-on), PAD, BASS, round again |
 | BASS | A synthesised bass while playing: PRESETS picks one of five lines of the break (STRAIGHT hits with the kick; DEEP, SYNCO, ROLL, BOUNCE follow the chord), K2 its volume, white keys its chords |
 | Fills | BREAK or BASS: SELECT asks for one of five one-bar fills, played from the next bar on the same break. PRESETS in BREAK while playing: a fill, then the new break at the same tempo |
+| Header | The life bar is the battery (green, yellow, red; blue on USB). Each HOME page has its colour: PAD mint, BASS gold |
 | Screen | The slice sounding is lit in the wave; the card lights on the beat; each break has its own sky; a padlock shows HOLD |
 | BREAK and PAD: black keys | Effects and voices (one-shots); SEL + first two: FX 49, FX 53. A second press stops a sound |
 | K1-K4 | Break level, pad level, space, BPM |
@@ -38,7 +39,7 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | ENV | The pad's shape: K1 attack, K2 release, K3 tone, K4 pump (how much it ducks under the break). 50 = as the preset |
 | LFO | The pad's movement: K1 wobble, K2 tremolo, K3 rate (50 = the preset's, else in time), K4 sweep (0 = off). A new pad resets ENV and LFO; SAVE keeps them |
 | GLO | A four-page guide and then the CPU figures: GLO turns the page (after the last, closes), HOME leaves |
-| EDIT | EQ: SELECT picks BREAK, PAD or ALL; K1 low, K2 mid, K3 high (50 = flat) |
+| EDIT | EQ: SELECT picks BREAK, PAD, BASS, FX or ALL; K1 low, K2 mid, K3 high (50 = flat) |
 | SEL + K1-K4 | DJ filter of the break, DJ filter of the pads (middle: off, left: low-pass, right: high-pass), colour, motion |
 | SAVE | Keep scenes, key settings, loop, sound and mix over power-off |
 
@@ -58,7 +59,7 @@ Changing the tempo never changes the pitch of the break: it plays at its own spe
 
 ## FX page
 
-After Nightporter's. SELECT picks BREAK, PAD or ALL. The 27 keys are 26 effects and, last, CLEAR; a tap latches, a hold
+After Nightporter's. SELECT picks BREAK, PAD, BASS, FX (the black keys' sounds) or ALL. The 27 keys are 26 effects and, last, CLEAR; a tap latches, a hold
 is momentary. K1-K4: chorus, reverb, delay, drive amounts. In key order: chorus, flanger, phaser, drive, crush, reverb,
 delay, lowpass, hipass, gate 8, gate 16, pump, tremolo, autopan, vibrato, wah, sweep, freeze, half, radio, roll 8,
 roll 16, reverse, tape stop, gate 3, mute. FREEZE (the reverb tail held) and HALF (half speed) take the places of

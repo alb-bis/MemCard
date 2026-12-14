@@ -3,24 +3,28 @@
  * The layout follows Nightporter's FX menu. Inserts in series on each target; reverb and delay are sends.
  * With everything off the sound goes through unchanged. */
 
-enum { T_BREAK, T_PAD, NT };
+enum { T_BREAK, T_PAD, T_BASS, T_SHOT, NT };   /* SHOT: the black keys' effects and voices */
 enum { FX_CHORUS, FX_FLANGER, FX_PHASER, FX_DRIVE, FX_CRUSH, FX_REVERB, FX_DELAY, FX_LOWPASS, FX_HIPASS,
        FX_GATE8, FX_GATE16, FX_PUMP, FX_TREMOLO, FX_AUTOPAN, FX_VIBRATO, FX_WAH, FX_SWEEP, FX_FREEZE, FX_HALF,
        FX_RADIO, FX_ROLL8, FX_ROLL16, FX_REVERSE, FX_TAPESTOP, FX_GATE3, FX_MUTE, NFX };
 enum { AM_CHORUS, AM_REVERB, AM_DELAY, AM_DRIVE, NAM };
 
 static volatile uint32_t fx_mask[NT];
-static volatile uint8_t fx_am[NT][NAM] = {{0, 50, 0, 0}, {0, 50, 0, 0}};   /* reverb 50 = the normal send */
+static volatile uint8_t fx_am[NT][NAM] = {{0, 50, 0, 0}, {0, 50, 0, 0}, {0, 0, 0, 0}, {0, 50, 0, 0}};   /* reverb 50 = the normal send */
 static float fxg[NT][NFX];                  /* each effect fades in and out (no clicks) */
-static float fx_rv[NT] = {1.0f, 1.0f}, fx_dl[NT], fx_dr[NT];
+static float fx_rv[NT] = {1.0f, 1.0f, 0.0f, 1.0f}, fx_dl[NT], fx_dr[NT];
 
 #define CH_N 1024                           /* chorus and vibrato */
 #define FL_N 256                            /* flanger */
 #define RB_N 4096                           /* rolls, reverse, half, tape stop: 0.37 s at 11025 Hz */
 #define RB_MAX (2 * RB_N - 4)               /* the same, in 22050 Hz samples */
-static int16_t fx_ch[NT][CH_N] PLAT_POOL;
-static float fx_fl[NT][FL_N] PLAT_POOL;
-static int16_t fx_rb[NT][RB_N] PLAT_POOL;
+/* the pool holds two targets' buffers; the other two live in ordinary RAM */
+static int16_t ch_a[2][CH_N] PLAT_POOL, ch_b[NT - 2][CH_N];
+static float fl_a[2][FL_N] PLAT_POOL, fl_b[NT - 2][FL_N];
+static int16_t rb_a[2][RB_N] PLAT_POOL, rb_b[NT - 2][RB_N];
+static int16_t *const fx_ch[NT] = {ch_a[0], ch_a[1], ch_b[0], ch_b[1]};
+static float *const fx_fl[NT] = {fl_a[0], fl_a[1], fl_b[0], fl_b[1]};
+static int16_t *const fx_rb[NT] = {rb_a[0], rb_a[1], rb_b[0], rb_b[1]};
 
 typedef struct {
     float ap[2][4], lp[2], lp2[2], hp[2], hp2[2], hold[2], svl[2], svb[2], sw[2], sw2[2], ra[2], ra2[2];
