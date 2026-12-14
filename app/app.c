@@ -315,14 +315,14 @@ static void input(void)
             if ((keys & bit) && !(ui.keys & bit)) {
                 if (!pad_mode) st.slice = (int8_t)k;
                 else {
-                    int32_t type = sc->ltype;
-                    if (ui.page == PG_SEQ) { sc->prog[ui.cursor] = (int8_t)k; sc->type[ui.cursor] = (uint8_t)type; }
-                    st.audition = k | type << 8;
-                    say_chord(k, type);
+                    int32_t type = sc->ltype, deg = k + 2;   /* the first white key is F: each plays its own note */
+                    if (ui.page == PG_SEQ) { sc->prog[ui.cursor] = (int8_t)deg; sc->type[ui.cursor] = (uint8_t)type; }
+                    st.audition = deg | type << 8;
+                    say_chord(deg, type);
                 }
             } else if (!(keys & bit) && (ui.keys & bit)) {
                 if (st.slice == k) st.slice = -1;
-                if (st.audition >= 0 && (st.audition & 255) == k) st.audition = -1;
+                if (st.audition >= 0 && (st.audition & 255) == k + 2) st.audition = -1;
             }
         }
         if (plays) {                                         /* black keys: our effects and voices */

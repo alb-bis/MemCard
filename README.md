@@ -1,6 +1,6 @@
 # MemCard
 
-Version **0.8** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+Version **0.8.1** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
@@ -27,7 +27,7 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | BREAK: white keys | 16 slices; while holding one, for that key: K1 length, K2 pitch, K3 mode (loop, ping-pong, reverse, one shot), K4 decay |
 | BREAK and PAD: black keys | Effects and voices (one-shots); SEL + first two: FX 49, FX 53 |
 | K1-K4 | Break level, pad level, space, BPM |
-| PAD: white keys | Play chords |
+| PAD: white keys | Play the chord of the key's own note (Bb on the B key: D minor) |
 | PAD: SELECT | Chord type: m7 (the start), M7, m9, M9, 7, 9, sus2, sus4, add9, m11, 6, m, maj |
 | SEQ | Pad steps. SEQ again starts / stops the sequence (off by default, PLAY stops it); HOME leaves: black keys 1-4 pick a step, white keys put a chord in it, SELECT sets its type, REC clears it |
 | FX | Effects page (below) |
