@@ -41,8 +41,10 @@ void app_say(const char *a, const char *b)
 void app_init(void)
 {
     scenes_init();
-    st.slice = -1; st.audition = -1; st.shot = -1; st.slen = 2;
-    st.brk_vol = 80; st.pad_vol = 60; st.color = 70; st.motion = 30; st.filt = 50;
+    st.slice = -1; st.audition = -1; st.shot = -1;
+    for (int k = 0; k < 16; k++) kset[k] = (keyset_t){2, 0, KM_LOOP, 0};
+    st.djf[0] = st.djf[1] = 50;
+    st.brk_vol = 80; st.pad_vol = 60; st.color = 70; st.motion = 30;
     st.bpm = 0.0f; st.space = scene[0].space;      /* 0: scene 1 takes its break's own tempo */
     scene_enter(0, 1);
     tex_init();
@@ -100,6 +102,80 @@ static void say_chord(int32_t deg, int32_t type)
     app_say("CHORD", t);
 }
 
+static void dj_knob(int32_t d, int i, const char *name)     /* steps of 5: the middle is always met again */
+{
+    if (!d) return;
+    int32_t v = clamp((int32_t)st.djf[i] + 5 * d, 0, 100);
+    st.djf[i] = (uint8_t)v;
+    char t[8];
+    num(t, v == 50 ? 0 : v < 50 ? (50 - v) * 2 : (v - 50) * 2);
+    app_say(name, v == 50 ? "OFF" : t);
+}
+
+static void fx_send(void);
+/* ---- SAVE: everything you set, kept over power-off ---- */
+#define SAVE_MAGIC 0x4D435631u               /* "MCV1": a new layout takes a new one */
+static struct saved {
+    uint32_t magic;
+    scene_t scene[NALL];
+    keyset_t kset[16];
+    int8_t loop_slice[NLOOP], loop_shot[NLOOP];
+    int16_t loop_chord[NLOOP];
+    uint32_t loop_n, fx_lat[NT];
+    uint8_t fx_am[NT][NAM], eq[NT][NEQ], djf[NT];
+    uint8_t scn, pad, brk_vol, pad_vol, color, motion, vary;
+    int8_t oct;
+} sv;
+_Static_assert(sizeof(struct saved) <= PLAT_STORE_MAX, "the saved state must fit one object");
+
+static void state_save(void)
+{
+    scene[st.scn].bpm = (uint16_t)st.bpm;
+    scene[st.scn].space = st.space;
+    memset(&sv, 0, sizeof sv);
+    sv.magic = SAVE_MAGIC;
+    memcpy(sv.scene, scene, sizeof scene);
+    memcpy(sv.kset, kset, sizeof kset);
+    for (int i = 0; i < NLOOP; i++) {
+        sv.loop_slice[i] = loop[i].slice; sv.loop_shot[i] = loop[i].shot; sv.loop_chord[i] = loop[i].chord;
+    }
+    sv.loop_n = loop_n;
+    for (int i = 0; i < NT; i++) {
+        sv.fx_lat[i] = ui.fx_lat[i];
+        sv.djf[i] = st.djf[i];
+        for (int k = 0; k < NAM; k++) sv.fx_am[i][k] = fx_am[i][k];
+        for (int k = 0; k < NEQ; k++) sv.eq[i][k] = eq_v[i][k];
+    }
+    sv.scn = st.scn_next; sv.pad = st.pad; sv.oct = st.oct; sv.vary = st.vary;
+    sv.brk_vol = st.brk_vol; sv.pad_vol = st.pad_vol; sv.color = st.color; sv.motion = st.motion;
+    app_say(plat_store_save(OBJ_SETTINGS, &sv, sizeof sv) ? "SAVE FAILED" : "SAVED", "");
+}
+
+static void state_load(void)                 /* nothing saved (or another layout): the defaults stay */
+{
+    if (plat_store_load(OBJ_SETTINGS, &sv, sizeof sv) != (int)sizeof sv || sv.magic != SAVE_MAGIC) return;
+    memcpy(scene, sv.scene, sizeof scene);
+    memcpy(kset, sv.kset, sizeof kset);
+    for (int i = 0; i < NLOOP; i++) {
+        loop[i].slice = sv.loop_slice[i]; loop[i].shot = sv.loop_shot[i]; loop[i].chord = sv.loop_chord[i];
+    }
+    loop_n = sv.loop_n;
+    for (int i = 0; i < NT; i++) {
+        ui.fx_lat[i] = sv.fx_lat[i];
+        st.djf[i] = sv.djf[i];
+        for (int k = 0; k < NAM; k++) fx_am[i][k] = sv.fx_am[i][k];
+        for (int k = 0; k < NEQ; k++) eq_v[i][k] = sv.eq[i][k];
+    }
+    st.pad = sv.pad < NPADS ? sv.pad : 0; st.oct = sv.oct; st.vary = sv.vary;
+    st.brk_vol = sv.brk_vol; st.pad_vol = sv.pad_vol; st.color = sv.color; st.motion = sv.motion;
+    uint32_t i = sv.scn < NALL && brk_size(sv.scn) ? sv.scn : 0u;
+    st.scn = st.scn_next = (uint8_t)i;       /* entering the scene we are "in" keeps its own tempo and space */
+    st.bpm = (float)scene[i].bpm;
+    st.space = scene[i].space;
+    scene_enter(i, 1);
+    fx_send();
+}
+
 /* ---- FX page ---- */
 static void fx_send(void)
 {
@@ -143,6 +219,8 @@ static void page(uint8_t p)                  /* keys already down do not count a
     ui.page = p;
     if (p == PG_BREAK || p == PG_PAD) ui.home = p;
     st.slice = -1; st.audition = -1;
+    if (p == PG_FX) ui.fx_to = ui.home == PG_PAD ? T_PAD : T_BREAK;   /* open on what you were playing */
+    if (p == PG_EQ) ui.eq_to = ui.home == PG_PAD ? T_PAD : T_BREAK;
     ui.fx_held = 0;
     fx_send();
     ui.keys = plat_keys();
@@ -201,14 +279,18 @@ static void input(void)
     if (down & 1u << B_FX) page(ui.page == PG_FX ? ui.home : PG_FX);
     if (down & 1u << B_GLO) page(ui.page == PG_GLO ? ui.home : PG_GLO);
     if (down & 1u << B_EDIT) page(ui.page == PG_EQ ? ui.home : PG_EQ);
+    /* BREAK or PAD: EDIT and GLO keep the keys, SELECT and PRESETS of the one you came from */
+    int pad_mode = ui.page == PG_SEQ || ui.home == PG_PAD;
+    int plays = ui.page == PG_BREAK || ui.page == PG_PAD || ui.page == PG_EQ || ui.page == PG_GLO;
     if (dp) {
-        if (ui.page == PG_PAD || ui.page == PG_SEQ) {       /* the pad sound */
+        if (pad_mode) {       /* the pad sound */
             st.pad = (uint8_t)((st.pad + NPADS + (dp > 0 ? 1u : NPADS - 1u)) % NPADS);
             cur_chord = -1;                                  /* what is sounding moves to the new one */
             app_say("PAD", PADS[st.pad].name);
         } else
             scene_step(dp);
     }
+    if (down & 1u << B_SAVE) state_save();
     if (down & 1u << B_PLAY) {
         if (st.playing) { app_panic(); if (st.scn_next != st.scn) scene_enter(st.scn_next, 1); }
         else { st.restart = 1; st.playing = 1; }
@@ -222,8 +304,8 @@ static void input(void)
         for (int k = 0; k < 16; k++) {
             uint32_t bit = 1u << WK[k];
             if ((keys & bit) && !(ui.keys & bit)) {
-                if (ui.page == PG_BREAK) st.slice = (int8_t)k;
-                else if (ui.page == PG_PAD || ui.page == PG_SEQ) {
+                if (!pad_mode) st.slice = (int8_t)k;
+                else {
                     int32_t type = sc->ltype;
                     if (ui.page == PG_SEQ) { sc->prog[ui.cursor] = (int8_t)k; sc->type[ui.cursor] = (uint8_t)type; }
                     st.audition = k | type << 8;
@@ -234,7 +316,7 @@ static void input(void)
                 if (st.audition >= 0 && (st.audition & 255) == k) st.audition = -1;
             }
         }
-        if (ui.page == PG_BREAK || ui.page == PG_PAD) {      /* black keys: our effects and voices */
+        if (plays) {                                         /* black keys: our effects and voices */
             uint32_t bank = btn >> B_SEL & 1u ? 11u : 0u;    /* SEL: the two that do not fit */
             for (uint32_t k = 0; k < 11u && bank + k < NSHOTS; k++)
                 if ((keys & ~ui.keys) >> BK[k] & 1u) {
@@ -253,7 +335,7 @@ static void input(void)
         else if (ui.page == PG_FX) {
             ui.fx_to = (uint8_t)((ui.fx_to + NT + 1 + (ds > 0 ? 1 : -1)) % (NT + 1));
             fx_send();
-        } else if (ui.page == PG_PAD || ui.page == PG_SEQ) {   /* the chord type */
+        } else if (pad_mode) {                                  /* the chord type */
             int step = ui.page == PG_SEQ && sc->prog[ui.cursor] >= 0;
             int32_t t = (step ? sc->type[ui.cursor] : sc->ltype) + (ds > 0 ? 1 : -1);
             t = (t + NCHTYPES) % NCHTYPES;
@@ -277,12 +359,22 @@ static void input(void)
                 if (d[k] && (ui.fx_to == i || ui.fx_to == FX_ALL))
                     fx_am[i][k] = (uint8_t)clamp((int32_t)fx_am[i][k] + 2 * d[k], 0, 100);
     } else if (ui.page == PG_BREAK && st.slice >= 0) {       /* a key held: slice length and pitch */
-        if (d1) st.slen = (uint8_t)clamp((int32_t)st.slen + d1, 1, 8);
-        if (d2) st.spitch = (int8_t)clamp(st.spitch + d2, -12, 12);
+        static const char *const MODE[NKMODE] = {"LOOP", "PING-PONG", "REVERSE", "ONE SHOT"};
+        keyset_t *k = &kset[st.slice];
+        char t[8];
+        if (d1) { k->len = (uint8_t)clamp((int32_t)k->len + d1, 1, 8); num(t, k->len); app_say("LENGTH", t); }
+        if (d2) {
+            k->pitch = (int8_t)clamp(k->pitch + d2, -12, 12);
+            num(t + 1, k->pitch < 0 ? -k->pitch : k->pitch);
+            t[0] = k->pitch < 0 ? '-' : '+';
+            app_say("PITCH", t);
+        }
+        if (d3) { k->mode = (uint8_t)clamp(k->mode + (d3 > 0 ? 1 : -1), 0, NKMODE - 1); app_say("MODE", MODE[k->mode]); }
+        if (d4) { k->decay = (uint8_t)clamp(k->decay + d4, 0, 10); num(t, k->decay); app_say("DECAY", k->decay ? t : "OFF"); }
     } else if (ui.page != PG_GLO) {
         if (btn >> B_SEL & 1u) {
-            knob(d1, &st.filt, "PAD FILTER");
-            knob(d2, &st.space, "SPACE");
+            dj_knob(d1, T_BREAK, "BREAK FILTER");
+            dj_knob(d2, T_PAD, "PAD FILTER");
             knob(d3, &st.color, "COLOR");
             knob(d4, &st.motion, "MOTION");
         } else {
@@ -368,11 +460,18 @@ static void draw_bottom(void)
     cv_blit(0, 168);
 }
 
+/* a day in 24 minutes (one minute an hour), from 06:00 when the intro ends */
+static uint32_t day_t0;
+static float day_hour(void)
+{
+    return (float)((plat_ms() - day_t0 + 6u * 60000u) % (24u * 60000u)) / 60000.0f;
+}
+
 static void draw_body(void)
 {
     char t[12];
     if (ui.page != PG_SEQ) {                 /* BREAK and PAD: the same view */
-        card_render(plat_ms(), (float)(plat_ms() % 6000u) / 6000.0f * 6.2831853f);
+        card_render(plat_ms(), (float)(plat_ms() % 6000u) / 6000.0f * 6.2831853f, day_hour());
         cv_begin(240, 144, C_BLACK);
         card_blit(0, 0);
         cv_blit(0, 24);
@@ -498,6 +597,8 @@ static void intro_end(void)
     st.intro = 0;
     st.audition = -1;
     st.pad = in.pad;
+    state_load();                            /* after the intro, so it always sounds the same */
+    day_t0 = plat_ms();
     ui.keys = plat_keys();
     ui.btn = plat_buttons();
     for (int r = 0; r < NE; r++) (void)plat_enc(r);
@@ -553,7 +654,7 @@ static void draw(void)
     draw_bottom();
 }
 
-void app_ui_init(void) { loop_clear(); in.pad = st.pad; st.intro = 1; plat_leds(0, 0); }
+void app_ui_init(void) { ui.page = ui.home = PG_PAD; loop_clear(); in.pad = st.pad; st.intro = 1; plat_leds(0, 0); }
 
 void app_frame(void)
 {

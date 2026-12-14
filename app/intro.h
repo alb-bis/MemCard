@@ -30,7 +30,7 @@ static float ease(float x) { x = fm_clampf(x, 0.0f, 1.0f); return x * x * (3.0f 
 static void intro_first(uint32_t ms)         /* the whole screen, drawn as two bands */
 {
     float t = (float)ms * 0.001f;
-    card_render(ms, 6.2831853f * (1.0f - ease(t / 4.6f)) * 1.5f);
+    card_render(ms, 6.2831853f * (1.0f - ease(t / 4.6f)) * 1.5f, -1.0f);
     int veil = (int)((1.0f - ease((t - 0.3f) / 2.6f)) * 256.0f);        /* out of the white */
     int stripe = (int)((1.0f - ease((t - 1.6f) / 3.2f)) * 200.0f);      /* there from the start, then dissolving */
     static const int white[3] = {236, 232, 248}, lilac[3] = {176, 148, 240};
@@ -47,6 +47,11 @@ static void intro_first(uint32_t ms)         /* the whole screen, drawn as two b
                 }
                 cv_pset(x, y, RGB(c[0], c[1], c[2]));
             }
+        }
+        if (band == 0 && veil < 128) {       /* the sky runs on above the picture: a few stars up there too */
+            static const uint8_t up[9][2] = {{22, 14}, {71, 36}, {103, 9}, {139, 28}, {176, 7}, {214, 33}, {47, 41},
+                                             {196, 44}, {121, 44}};
+            for (int i = 0; i < 9; i++) cv_rect(up[i][0], up[i][1], 2, 2, RGB(170, 200, 236));
         }
         cv_blit(0, 120u * (uint32_t)band);
     }

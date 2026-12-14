@@ -68,53 +68,184 @@ static void tri(pv_t a, pv_t b, pv_t c, const uint8_t *col, float light)
 /* ---- the sky: violet above, pink horizon, mountains in the haze, a sea of clouds. It all breathes slowly ---- */
 static int mixi(int a, int b, int t) { return a + (((b - a) * t) >> 8); }
 
-static int ridge(int x, int cx, int h, int w)
+
+typedef struct {
+    float h;
+    uint8_t c[6][3];                         /* the gradient, top to bottom */
+    uint8_t mount[3], cloud[3], stars;       /* stars: 0..255 */
+} daykey_t;
+
+static const daykey_t DAY[] = {
+    { 0.0f, {{ 10,  8, 34}, { 20, 16, 60}, { 36, 28, 92}, { 58, 44,120}, { 84, 66,140}, { 46, 40,110}}, { 26, 22, 66}, { 86, 80,170}, 255},
+    { 4.5f, {{ 22, 16, 58}, { 40, 28, 90}, { 74, 48,128}, {122, 74,150}, {160, 98,150}, { 90, 66,138}}, { 50, 36, 92}, {126,104,190}, 190},
+    { 6.0f, {{ 72, 62,170}, {128, 96,210}, {232,132,196}, {255,168,140}, {255,214,160}, {238,166,204}}, {150,104,190}, {255,186,200},  50},
+    { 9.0f, {{ 88,120,236}, {116,152,255}, {160,184,255}, {204,206,255}, {232,232,255}, {190,196,250}}, {140,150,226}, {255,255,255},   0},
+    {13.0f, {{ 92, 72,232}, {128,100,255}, {190,132,255}, {255,170,236}, {255,220,220}, {255,180,232}}, {186,150,255}, {196,156,255},   0},
+    {17.0f, {{ 82, 64,196}, {140, 88,220}, {214,110,200}, {255,142,150}, {255,200,140}, {236,150,190}}, {150, 98,190}, {255,176,190},   0},
+    {18.5f, {{ 40, 28,104}, { 92, 44,132}, {190, 66,128}, {255,104, 88}, {255,176, 90}, {164, 80,140}}, { 82, 46,112}, {255,130,120},  60},
+    {20.5f, {{ 18, 12, 50}, { 34, 22, 80}, { 70, 36,112}, {124, 54,122}, {168, 72,116}, { 68, 44,110}}, { 40, 28, 78}, {128, 84,160}, 210},
+    {24.0f, {{ 10,  8, 34}, { 20, 16, 60}, { 36, 28, 92}, { 58, 44,120}, { 84, 66,140}, { 46, 40,110}}, { 26, 22, 66}, { 86, 80,170}, 255},
+};
+
+static void put(int x, int y, int r, int g, int b, int k)      /* over what is there, k 0..256 */
 {
-    int d = x > cx ? x - cx : cx - x;
-    return d < w ? h * (w - d) / w : 0;
+    r = clamp(r, 0, 255); g = clamp(g, 0, 255); b = clamp(b, 0, 255);
+    if (x < 0 || x >= PW || y < 0 || y >= PH) return;
+    uint8_t *p = cpx[y][x];
+    p[0] = (uint8_t)mixi(p[0], r, k); p[1] = (uint8_t)mixi(p[1], g, k); p[2] = (uint8_t)mixi(p[2], b, k);
 }
 
-static void sky_render(uint32_t ms)
+/* two ranges drawn as skylines, {column, height}: uneven summits, shoulders, saddles. The far one paler and
+ * higher, the near one low and dark in front of it */
+static const uint8_t FAR_R[][2] = {{0, 7}, {4, 9}, {8, 12}, {11, 11}, {14, 14}, {16, 15}, {19, 13}, {22, 13}, {26, 9},
+    {31, 7}, {35, 8}, {39, 6}, {45, 5}, {52, 6}, {57, 4}, {63, 5}, {69, 8}, {73, 8}, {78, 11}, {82, 10}, {86, 13},
+    {90, 17}, {93, 16}, {95, 18}, {98, 15}, {101, 15}, {104, 11}, {108, 12}, {112, 9}, {116, 10}, {119, 8}};
+static const uint8_t NEAR_R[][2] = {{0, 3}, {6, 5}, {10, 4}, {17, 6}, {21, 8}, {25, 6}, {29, 6}, {34, 3}, {42, 2},
+    {50, 3}, {55, 2}, {64, 3}, {71, 2}, {76, 4}, {80, 6}, {83, 5}, {88, 7}, {94, 4}, {100, 5}, {106, 3}, {113, 5},
+    {119, 4}};
+
+static int skyline(const uint8_t (*r)[2], int x)
 {
-    static const int stop[6][4] = {{0, 92, 72, 232}, {18, 128, 100, 255}, {30, 190, 132, 255},
-                                   {38, 255, 170, 236}, {45, 255, 220, 220}, {72, 255, 180, 232}};
+    int i = 0;
+    while (r[i + 1][0] < x && r[i + 1][0] < PW - 1) i++;
+    int h = r[i][1] + (r[i + 1][1] - r[i][1]) * (x - r[i][0]) / (r[i + 1][0] - r[i][0]);
+    return h + ((x * 7 + (x >> 2) * 5) % 9 == 0) - ((x * 5 + 3) % 11 == 0);   /* a broken, rocky edge */
+}
+
+static int mountain(int x)                   /* how high the land stands in this column */
+{
+    int a = skyline(FAR_R, x), b = skyline(NEAR_R, x);
+    return a > b ? a : b;
+}
+
+static void put_sky(int x, int y, int r, int g, int b, int k)   /* only above the mountains and the horizon */
+{
+    if (y < 49 - mountain(x)) put(x, y, r, g, b, k);
+}
+
+/* sun from 06:00 to 18:00, a crescent moon the other half: they rise behind the mountains and cross the sky */
+static void celestial(float hour)
+{
+    float rel = hour - 6.0f;
+    if (rel < 0.0f) rel += 24.0f;
+    int sun = rel < 12.0f;
+    float ph = (sun ? rel : rel - 12.0f) / 12.0f, d = 2.0f * ph - 1.0f;
+    int cx = 8 + (int)(ph * 104.0f), cy = 52 - (int)((1.0f - d * d) * 40.0f);
+    for (int y = -9; y <= 9; y++)
+        for (int x = -9; x <= 9; x++) {
+            int q = x * x + y * y;
+            if (sun) {
+                if (q <= 30) put_sky(cx + x, cy + y, 255, 236, 170, 256);
+                else if (q <= 70) put_sky(cx + x, cy + y, 255, 190, 130, 90);
+            } else if (q <= 28 && (x + 3) * (x + 3) + (y + 2) * (y + 2) > 22)
+                put_sky(cx + x, cy + y, 234, 238, 255, 256);
+        }
+}
+
+static void sky_render(uint32_t ms, float hour)
+{
+    static const int stop[6] = {0, 18, 30, 38, 45, 72};
     float t = (float)ms * 0.001f;
-    int shift = (int)(20.0f * fm_sinf(t * 0.45f));              /* the hue drifts: a little psychedelic */
+    const daykey_t *a = DAY;
+    while (a[1].h <= hour && a[1].h < 24.0f) a++;
+    const daykey_t *b = a + 1;
+    int w = clamp((int32_t)((hour - a->h) / (b->h - a->h) * 256.0f), 0, 256);
+    int col[6][3], mt[3], cl[3], stars = mixi(a->stars, b->stars, w);
+    for (int k = 0; k < 3; k++) {
+        for (int i = 0; i < 6; i++) col[i][k] = mixi(a->c[i][k], b->c[i][k], w);
+        mt[k] = mixi(a->mount[k], b->mount[k], w);
+        cl[k] = mixi(a->cloud[k], b->cloud[k], w);
+    }
     for (int y = 0; y < PH; y++)
         for (int x = 0; x < PW; x++) {
-            int yy = y + (int)(2.6f * fm_sinf((float)x * 0.055f + t * 0.8f + (float)y * 0.04f));
-            yy = clamp(yy, 0, PH - 1);
+            int yy = clamp(y + (int)(2.6f * fm_sinf((float)x * 0.055f + t * 0.8f + (float)y * 0.04f)), 0, PH - 1);
             int i = 0;
-            while (i < 4 && yy >= stop[i + 1][0]) i++;
-            int f = clamp((yy - stop[i][0]) * 256 / (stop[i + 1][0] - stop[i][0]), 0, 256);
-            int r = mixi(stop[i][1], stop[i + 1][1], f), g = mixi(stop[i][2], stop[i + 1][2], f);
-            int b = mixi(stop[i][3], stop[i + 1][3], f);
-            if (yy < 36) { r = clamp(r + shift, 0, 255); b = clamp(b - shift / 2, 0, 255); }
-            int m = ridge(x, 15, 9, 22);
-            int m2 = ridge(x, 97, 13, 20), m3 = ridge(x, 80, 6, 16), m4 = ridge(x, 62, 4, 18);
-            if (m2 > m) m = m2;
-            if (m3 > m) m = m3;
-            if (m4 > m) m = m4;
-            if (y < 50 && y >= 49 - m) {                          /* mountains, fainter toward the bottom */
-                int k = clamp((y - (49 - m)) * 22, 0, 230);
-                r = mixi(186, r, k); g = mixi(150, g, k); b = mixi(255, b, k);
-            }
-            if (y >= 47) {                                        /* drifting bands of cloud */
-                float w = fm_sinf((float)x * 0.09f + t * 0.5f + (float)y * 0.7f)
-                        + fm_sinf((float)x * 0.033f - t * 0.3f + (float)y * 0.31f);
-                int k = clamp((int)(w * 90.0f), 0, 180) * clamp(66 - y, 0, 16) / 16;
-                r = mixi(r, 196, k); g = mixi(g, 156, k); b = mixi(b, 255, k);
-            }
-            cpx[y][x][0] = (uint8_t)r; cpx[y][x][1] = (uint8_t)g; cpx[y][x][2] = (uint8_t)b;
+            while (i < 4 && yy >= stop[i + 1]) i++;
+            int f = clamp((yy - stop[i]) * 256 / (stop[i + 1] - stop[i]), 0, 256);
+            for (int k = 0; k < 3; k++) cpx[y][x][k] = (uint8_t)mixi(col[i][k], col[i + 1][k], f);
         }
     static const uint8_t star[14][2] = {{5, 3}, {13, 9}, {22, 17}, {31, 5}, {40, 14}, {47, 2}, {55, 10},
                                         {68, 4}, {77, 15}, {86, 6}, {94, 19}, {104, 9}, {112, 3}, {117, 24}};
-    for (int i = 0; i < 14; i++) {                               /* pulsing triangle stars */
+    for (int i = 0; i < 14; i++) {                               /* pulsing triangle stars, by night */
         int x = star[i][0], y = star[i][1], on = fm_sinf(t * 2.0f + (float)i * 1.9f) > 0.3f;
-        int c = on ? 255 : 210;
-        cpx[y][x][0] = cpx[y][x][1] = (uint8_t)c; cpx[y][x][2] = 255;
-        if (on) { cpx[y + 1][x - 1][0] = cpx[y + 1][x + 1][0] = 210; cpx[y + 1][x - 1][1] = cpx[y + 1][x + 1][1] = 190; }
+        put(x, y, 255, 255, 255, stars);
+        if (on) { put(x - 1, y + 1, 210, 190, 255, stars); put(x + 1, y + 1, 210, 190, 255, stars); }
     }
+    celestial(hour);
+    for (int y = 30; y < PH; y++)
+        for (int x = 0; x < PW; x++) {
+            int far = skyline(FAR_R, x), near = skyline(NEAR_R, x);
+            if (y < 50 && y >= 49 - far) {           /* the far range: spurs run down from the summits, haze below */
+                int depth = y - (49 - far);
+                int lit = skyline(FAR_R, clamp(x + 2 - depth / 3, 0, PW - 1)) <
+                          skyline(FAR_R, clamp(x + 5 - depth / 3, 0, PW - 1));       /* one flank in light */
+                int k = 236 - clamp(depth * 11, 0, 150);
+                put(x, y, mt[0] + (lit ? 26 : 0), mt[1] + (lit ? 18 : 0), mt[2] + (lit ? 14 : 0), k);
+            }
+            if (y < 50 && y >= 49 - near)            /* the near hills */
+                put(x, y, mt[0] * 3 / 5, mt[1] * 3 / 5, mt[2] * 3 / 4, 256 - clamp((y - (49 - near)) * 14, 0, 90));
+            if (y >= 47) {                                        /* drifting bands of cloud */
+                float s = fm_sinf((float)x * 0.09f + t * 0.5f + (float)y * 0.7f)
+                        + fm_sinf((float)x * 0.033f - t * 0.3f + (float)y * 0.31f);
+                put(x, y, cl[0], cl[1], cl[2], clamp((int)(s * 90.0f), 0, 180) * clamp(66 - y, 0, 16) / 16);
+            }
+        }
+}
+
+/* the intro's own sky: a night going down into orange, long thin blades of cloud opening from the horizon, still
+ * blue water below. Drawn from a few pointed streaks, as few polygons would */
+static void streak(float cx, float cy, float hw, float hh, float slope, const uint8_t *c, int k)
+{
+    int x0 = clamp((int32_t)(cx - hw), 0, PW - 1), x1 = clamp((int32_t)(cx + hw), 0, PW - 1);
+    for (int x = x0; x <= x1; x++) {
+        float dx = ((float)x - cx) / hw, th = hh * (1.0f - fm_fabsf(dx)), mid = cy + slope * ((float)x - cx);
+        for (int y = (int)(mid - th - 1.0f); y <= (int)(mid + th + 1.0f); y++) {
+            float cover = fm_clampf(th - fm_fabsf((float)y - mid) + 0.5f, 0.0f, 1.0f);
+            if (cover > 0.0f) put(x, y, c[0], c[1], c[2], (int)(cover * (float)k));
+        }
+    }
+}
+
+static void intro_sky(uint32_t ms)
+{
+    static const int stop[8][4] = {{0, 16, 12, 44}, {16, 24, 18, 66}, {30, 58, 28, 86}, {42, 128, 42, 86},
+                                   {50, 255, 112, 48}, {57, 190, 74, 70}, {62, 44, 36, 118}, {72, 50, 36, 170}};
+    float t = (float)ms * 0.001f;
+    for (int y = 0; y < PH; y++) {
+        int i = 0;
+        while (i < 6 && y >= stop[i + 1][0]) i++;
+        int f = clamp((y - stop[i][0]) * 256 / (stop[i + 1][0] - stop[i][0]), 0, 256);
+        for (int x = 0; x < PW; x++)
+            for (int k = 0; k < 3; k++) cpx[y][x][k] = (uint8_t)mixi(stop[i][k + 1], stop[i + 1][k + 1], f);
+    }
+    static const uint8_t star[20][3] = {{8, 8, 0}, {17, 17, 0}, {24, 4, 0}, {29, 22, 0}, {37, 12, 0}, {45, 27, 1},
+        {52, 6, 0}, {58, 19, 0}, {66, 3, 0}, {72, 24, 0}, {79, 10, 0}, {88, 2, 0}, {93, 21, 0}, {101, 5, 0},
+        {108, 13, 0}, {114, 25, 1}, {4, 29, 2}, {62, 33, 0}, {97, 31, 2}, {112, 4, 0}};
+    static const uint8_t sc[3][3] = {{190, 220, 255}, {255, 190, 120}, {200, 255, 200}};
+    for (int i = 0; i < 20; i++) {
+        const uint8_t *c = sc[star[i][2]];
+        int x = star[i][0], y = star[i][1], on = fm_sinf(t * 2.4f + (float)i * 1.7f) > 0.2f;
+        put(x, y, c[0], c[1], c[2], 256);
+        if (on) { put(x - 1, y, c[0], c[1], c[2], 110); put(x + 1, y, c[0], c[1], c[2], 110);
+                  put(x, y - 1, c[0], c[1], c[2], 110); put(x, y + 1, c[0], c[1], c[2], 110); }
+    }
+    static const uint8_t ice[3] = {200, 250, 255}, blue[3] = {120, 150, 255}, peri[3] = {168, 160, 255},
+                         lime[3] = {214, 255, 186}, cream[3] = {240, 236, 220}, ember[3] = {255, 120, 46},
+                         gold[3] = {255, 180, 62}, rose[3] = {150, 40, 86}, shade[3] = {42, 34, 94};
+    static const struct { float x, y, hw, hh, sl; const uint8_t *c; int k; float v; } S[] = {
+        {  8, 27, 46, 2.2f,  0.33f, rose, 170,  0.5f}, {114, 29, 40, 2.0f, -0.28f, rose, 130, -0.4f},
+        { 58, 52, 44, 4.5f,  0.02f, ember, 256, 0.3f}, { 84, 53, 30, 3.5f,  0.06f, ember, 230, -0.2f},
+        { 62, 50, 26, 2.6f,  0.00f, gold, 256, -0.3f}, { 10, 38, 36, 2.6f,  0.20f, ice, 240,  1.1f},
+        { 14, 42, 46, 3.2f,  0.11f, blue, 256,  0.8f}, {  4, 47, 34, 2.4f,  0.05f, peri, 220,  1.4f},
+        { 40, 45, 38, 1.4f,  0.12f, cream, 200, 0.7f}, {116, 34, 32, 2.0f, -0.29f, ice, 250, -0.9f},
+        {104, 40, 40, 3.6f, -0.15f, ice, 256, -0.7f},  {118, 44, 30, 2.4f, -0.08f, peri, 230, -1.2f},
+        { 80, 46, 42, 2.0f, -0.05f, lime, 210, -0.5f}, { 66, 43, 34, 1.3f,  0.03f, ice, 230,  0.4f},
+        { 72, 49, 46, 1.8f, -0.02f, cream, 240, 0.6f}, { 30, 51, 34, 1.2f,  0.07f, peri, 190, -0.6f},
+        { 20, 60, 44, 4.0f, -0.02f, shade, 250, 0.4f}, { 66, 61, 40, 3.6f,  0.01f, shade, 256, -0.3f},
+        {108, 60, 34, 3.0f, -0.03f, shade, 230, 0.5f},
+    };
+    for (unsigned i = 0; i < sizeof S / sizeof S[0]; i++)
+        streak(S[i].x + S[i].v * 2.2f * t, S[i].y, S[i].hw, S[i].hh, S[i].sl, S[i].c, S[i].k);
 }
 
 /* outline: one clipped corner at the top */
@@ -122,14 +253,15 @@ static void sky_render(uint32_t ms)
 static const float OX[NP] = {-16, 12, 16, 16, -16};
 static const float OY[NP] = {-24, -24, -20, 24, 24};
 
-static void card_render(uint32_t ms, float ang)
+static void card_render(uint32_t ms, float ang, float hour)    /* hour < 0: the intro's sky */
 {
     static const uint8_t side[3] = {112, 108, 128}, back[3] = {128, 124, 142};
     float sa = fm_sinf(ang), ca = fm_sinf(ang + 1.5708f);
     float tz = fm_sinf(0.24f), tc = fm_sinf(0.24f + 1.5708f);      /* tilted 14 degrees */
     float bob = 1.5f * fm_sinf((float)ms * 0.0018f);
     pv_t f[NP], r[NP];
-    sky_render(ms);
+    if (hour < 0.0f) intro_sky(ms);
+    else sky_render(ms, hour);
     for (int back_i = 0; back_i < 2; back_i++)
         for (int i = 0; i < NP; i++) {
             float x = OX[i], y = OY[i], z = back_i ? 4.0f : -4.0f;

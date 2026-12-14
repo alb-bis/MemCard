@@ -1,6 +1,6 @@
 # MemCard
 
-Version **0.4** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+Version **0.5** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
@@ -17,13 +17,13 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 
 | Control | Function |
 | --- | --- |
-| HOME | BREAK / PAD (same view) |
+| HOME | PAD (at power-on) / BREAK (same view) |
 | PRESETS | BREAK: scene. PAD: pad sound (Dream, Cream, Air, Glass, CFVA) |
 | PLAY | Start and stop |
 | REC | Record what you play (slices, chords, voices) into a 2-bar loop; again stops recording; SEL + REC empties it. PLAY replays it |
 | OCT - / + | Pad octave, -1 to +1 |
 | ALGORITHM | Break variations: 0 = as recorded, higher shuffles more |
-| BREAK: white keys | 16 slices (while holding one: K1 length, K2 pitch) |
+| BREAK: white keys | 16 slices; while holding one, for that key: K1 length, K2 pitch, K3 mode (loop, ping-pong, reverse, one shot), K4 decay |
 | BREAK and PAD: black keys | Effects and voices (one-shots); SEL + first two: FX 49, FX 53 |
 | K1-K4 | Break level, pad level, space, BPM |
 | PAD: white keys | Play chords |
@@ -32,12 +32,18 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | FX | Effects page (below) |
 | EDIT | EQ: SELECT picks BREAK, PAD or ALL; K1 low, K2 mid, K3 high (50 = flat) |
 | GLO | CPU now and peak, audio dropouts, version |
-| SEL + K1-K4 | Pad filter, space, colour, motion |
+| SEL + K1-K4 | DJ filter of the break, DJ filter of the pads (middle: off, left: low-pass, right: high-pass), colour, motion |
+| SAVE | Keep scenes, key settings, loop, sound and mix over power-off |
+
+## Home sky
+
+A day in 24 minutes, one minute an hour, starting at 06:00 when the intro ends: the sun and then the moon cross the
+sky.
 
 ## Scenes
 
 One per built-in break (5), then one for each loaded user slot. While playing, a new scene comes in at the next
-two-bar line. Edits to a scene (tempo, space, steps, chord type) last until power-off.
+two-bar line. Edits to a scene (tempo, space, steps, chord type) are kept with SAVE.
 
 Changing the tempo never changes the pitch of the break: it plays at its own speed, one sixteenth at a time.
 

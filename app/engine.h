@@ -47,11 +47,10 @@ static struct {
     volatile uint8_t seq_on;             /* the pad sequence: off until SEQ is pressed on its page */
     volatile float bpm;
     volatile int8_t slice;               /* white key held on BREAK, -1 none */
-    volatile uint8_t slen;               /* slice loop length */
-    volatile int8_t spitch;
     volatile uint8_t pad;                /* the pad sound */
     volatile int8_t shot;                /* a one-shot asked for, -1 none */
-    volatile uint8_t brk_vol, pad_vol, color, motion, space, filt;   /* 0..100; filt 50 = open */
+    volatile uint8_t brk_vol, pad_vol, color, motion, space;   /* 0..100 */
+    volatile uint8_t djf[2];             /* DJ filter of the break and of the pads: 50 off, below low-pass, above high-pass */
     volatile int32_t audition;           /* chord held by hand: degree | type << 8, -1 none */
     volatile uint8_t restart;
     volatile uint8_t intro;              /* the intro is on */
@@ -60,6 +59,10 @@ static struct {
     volatile uint8_t rec;                /* what is played by hand goes into the loop */
 } st;
 
+/* how each white key loops its slice */
+enum { KM_LOOP, KM_PINGPONG, KM_REVERSE, KM_ONESHOT, NKMODE };
+typedef struct { uint8_t len; int8_t pitch; uint8_t mode, decay; } keyset_t;
+static keyset_t kset[16];
 static uint64_t song;                    /* in sixteenths, 32.32 (no doubles on the FM-1) */
 
 /* ---- the recorded loop: two bars of sixteenths, played over the break while the transport runs ---- */
@@ -288,14 +291,34 @@ static float break_frame(float spb)
     float x = (float)(uint32_t)(song >> 8 & 0xFFFFFFu) / 16777216.0f * spb;
 
     int32_t slice = st.slice >= 0 ? st.slice : st.playing ? loop_slice : -1;   /* by hand, else the loop's */
-    if (slice != was_slice) { was_slice = slice; held_pos = 0.0f; }
-    if (slice >= 0) {                     /* a slice held: loop it, in time */
-        float out = spb * (float)n16 / 16.0f * (float)st.slen * 0.5f;
-        float lsrc = cell * (float)st.slen * 0.5f, ratio = fm_exp2f((float)st.spitch / 12.0f);
-        while (held_pos >= out) held_pos -= out;
-        float b = read_at(piece((float)slice * cell, lsrc, held_pos * ratio)) * fm_clampf(held_pos / 32.0f, 0.0f, 1.0f);
+    static float env = 1.0f;
+    if (slice != was_slice) { was_slice = slice; held_pos = 0.0f; env = 1.0f; }
+    if (slice >= 0) {                        /* a slice held: as its key says */
+        const keyset_t *k = &kset[slice];
+        float out = spb * (float)n16 / 16.0f * (float)k->len * 0.5f;
+        float lsrc = cell * (float)k->len * 0.5f, ratio = fm_exp2f((float)k->pitch / 12.0f);
+        float start = (float)slice * cell, at = held_pos;
+        int back = k->mode == KM_REVERSE;
+        if (k->mode != KM_ONESHOT) {
+            float period = k->mode == KM_PINGPONG ? 2.0f * out : out;
+            while (held_pos >= period) held_pos -= period;
+            at = held_pos;
+            if (k->mode == KM_PINGPONG && at >= out) { at -= out; back = 1; }
+        }
+        float x = at * ratio, gain = fm_clampf(at / 32.0f, 0.0f, 1.0f);
+        float b;
+        if (k->mode == KM_ONESHOT)
+            b = x < lsrc ? brk_at(start + x) * fm_clampf((lsrc - x) / 64.0f, 0.0f, 1.0f) : 0.0f;
+        else if (back)
+            b = x < lsrc ? brk_at(start + lsrc - x) * fm_clampf((lsrc - x) / 32.0f, 0.0f, 1.0f) : 0.0f;
+        else
+            b = read_at(piece(start, lsrc, x));
+        if (k->decay) {                      /* 1: two seconds ... 10: a tick */
+            float tau = 2.0f * fm_exp2f(-0.5f * (float)(k->decay - 1));
+            env = flush(env - env / (tau * SR));
+        }
         held_pos += 1.0f;
-        return b;
+        return b * gain * env;
     }
     static uint32_t seen = ~0u, now, prev;
     if (step != seen) { seen = step; prev = now % n16; now = vary_pick(step, prev, n16); }
@@ -378,6 +401,27 @@ static void loop_frame(void)
     loop_slice = loop[i].slice;
 }
 
+/* DJ filter, one knob: 50 off, down to 0 closes a low-pass (150 Hz), up to 100 opens a high-pass (4 kHz) */
+static void dj_process(int i, float *l, float *r)
+{
+    static float z[NT][2][2], pos[NT] = {50.0f, 50.0f};
+    pos[i] += ((float)st.djf[i] - pos[i]) * 0.003f;
+    float p = pos[i];
+    if (p > 49.5f && p < 50.5f) { z[i][0][0] = z[i][0][1] = z[i][1][0] = z[i][1][1] = 0.0f; return; }
+    int high = p > 50.0f;
+    float f = high ? 40.0f * fm_exp2f((p - 50.0f) * 0.133f) : 150.0f * fm_exp2f(p * 0.12f);
+    float w = 6.2831853f * f / SR, k = w / (1.0f + w);
+    float *x[2] = {l, r};
+    for (int c = 0; c < 2; c++) {
+        float v = *x[c];
+        for (int n = 0; n < 2; n++) {
+            z[i][c][n] = flush(z[i][c][n] + (v - z[i][c][n]) * k);
+            v = high ? v - z[i][c][n] : z[i][c][n];
+        }
+        *x[c] = v;
+    }
+}
+
 static float free16;                         /* the effects' clock while stopped */
 
 /* ---- the intro's bells, our own notes, over pads the intro plays itself ---- */
@@ -431,11 +475,11 @@ static void engine_frame(float *outl, float *outr)
         pr += s * v->r;
     }
     static float fl, fr;
-    float k = 0.08f + 0.0092f * (float)st.color * (st.filt < 50 ? (float)st.filt / 50.0f : 1.0f);
+    float k = 0.08f + 0.0092f * (float)st.color;
     fl += (pl - fl) * k;
     fr += (pr - fr) * k;
     static float dl, dr;                         /* above 50, COLOR also lifts the treble */
-    float air = st.color > 50 && st.filt >= 50 ? (float)(st.color - 50) * 0.012f : 0.0f;
+    float air = st.color > 50 ? (float)(st.color - 50) * 0.012f : 0.0f;
     dl += (fl - dl) * 0.35f;
     dr += (fr - dr) * 0.35f;
     float tl = fl + (fl - dl) * air, tr = fr + (fr - dr) * air;
@@ -463,6 +507,8 @@ static void engine_frame(float *outl, float *outr)
     fx_process(T_PAD, &pl, &pr, t16, spb);
     eq_process(T_BREAK, &bl, &br);
     eq_process(T_PAD, &pl, &pr);
+    dj_process(T_BREAK, &bl, &br);
+    dj_process(T_PAD, &pl, &pr);
 
     /* delay: dotted eighth */
     uint32_t dly = (uint32_t)(spb * 3.0f);
