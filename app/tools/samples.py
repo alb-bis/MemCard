@@ -43,12 +43,13 @@ PADS = [("DREAM", "pads/Dream_Pad_01_single_note.wav", 3.5, 57), ("CREAM", "pads
 BREAKS = [("FRANTIC", "breaks/Frantic_180.wav", 32), ("FLOWER", "breaks/Flower_Gated_161.wav", 32),
           ("AMEN 120", "breaks/Amen_Remake_120.wav", 16), ("AMEN 137", "breaks/Amen_Bar_Dolfeus_137.wav", 16),
           ("OBSIDIAN", "breaks/Obsidian_168.wav", 32)]
-# one-shots on the PAD page's black keys, left to right: effects, then voices (11025 Hz, 3 s at most)
+# one-shots on the black keys (BREAK and PAD), left to right: effects, then voices (11025 Hz, 3 s at most)
 SHOT_SR, SHOT_SECS = 11025, 3.0
 SHOTS = [("JUNGLE ROLL", "fx/Jungle_FX_Roll.wav"), ("SUB DROP", "fx/Sub_Drop.wav"), ("WATER SPIN", "fx/Blue_Water_Spin.wav"),
          ("FX 47", "fx/FX_47.wav"), ("FX 39", "fx/FX_39.wav"), ("RISE", "vox/Rise_Vox_female.wav"),
          ("SOUL", "vox/Soul_Vox_female.wav"), ("HEAVEN", "vox/Heaven_Vox_female.wav"), ("DREAM VOX", "vox/Dream_Vox_female.wav"),
-         ("SOVEREIGN", "vox/Sovreign_Vox_female.wav"), ("WHAT YA GONNA", "vox/What_Ya_Gonna_Vox_female.wav")]
+         ("SOVEREIGN", "vox/Sovreign_Vox_female.wav"), ("WHAT YA GONNA", "vox/What_Ya_Gonna_Vox_female.wav"),
+         ("FX 49", "fx/FX_49.wav"), ("FX 53", "fx/FX_53.wav")]      # SEL + the first two black keys
 
 def shot(path):
     x = load(path, sr=SHOT_SR)
