@@ -40,9 +40,9 @@ PADS = [("DREAM", "pads/Dream_Pad_01_single_note.wav", 3.5, 57), ("CREAM", "pads
         ("AIR", "pads/Air_Pad_Gs3_single_note.wav", 3.5, 56), ("GLASS", "pads/Dream_Pad_04_single_note.wav", 3.5, 64),
         ("CFVA", "pads/CFVA_Single_Note_B_03.wav", 3.5, 59)]
 # breaks: name, file, length in sixteenths
-BREAKS = [("FRANTIC", "breaks/Frantic_180.wav", 32), ("FLOWER", "breaks/Flower_Gated_161.wav", 32),
-          ("AMEN 120", "breaks/Amen_Remake_120.wav", 16), ("AMEN 137", "breaks/Amen_Bar_Dolfeus_137.wav", 16),
-          ("OBSIDIAN", "breaks/Obsidian_168.wav", 32)]
+BREAKS = [("JUPITER", "breaks/Frantic_180.wav", 32), ("MARS", "breaks/Flower_Gated_161.wav", 32),
+          ("VENUS", "breaks/Amen_Remake_120.wav", 16), ("SATURN", "breaks/Amen_Bar_Dolfeus_137.wav", 16),
+          ("NEPTUNE", "breaks/Obsidian_168.wav", 32)]
 # one-shots on the black keys (BREAK and PAD), left to right: effects, then voices (11025 Hz, 3 s at most)
 SHOT_SR, SHOT_SECS = 11025, 3.0
 SHOTS = [("JUNGLE ROLL", "fx/Jungle_FX_Roll.wav"), ("SUB DROP", "fx/Sub_Drop.wav"), ("WATER SPIN", "fx/Blue_Water_Spin.wav"),

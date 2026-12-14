@@ -394,6 +394,7 @@ static void input(void)
     if (st.rec) lit |= 1u << B_REC;
     if (st.oct < 0) lit |= 1u << B_OCTDN;
     if (st.oct > 0) lit |= 1u << B_OCTUP;
+    if (ui.page == PG_BREAK && st.playing) klit |= 1u << WK[brk_key];     /* the break runs along the keys */
     if (ui.page == PG_SEQ) { lit |= 1u << B_SEQ; klit |= 1u << BK[ui.cursor]; }
     if (ui.page == PG_FX) klit = fx_shown() | (fx_shown() ? 1u << FX_CLEAR : 0u);
     plat_glow(1);
@@ -416,7 +417,7 @@ static void draw_break_wave(void)            /* the 16 slices */
 {
     uint32_t len = brk_len;
     int32_t now = st.slice >= 0 ? st.slice
-                : st.playing ? (int32_t)((uint32_t)(song >> 32) % brk_n16 * 16u / brk_n16) : -1;
+                : st.playing ? (int32_t)brk_key : -1;
     for (int x = 0; x < 224; x++) {
         uint32_t a = (uint32_t)x * len / 224u;
         int32_t m = 0;

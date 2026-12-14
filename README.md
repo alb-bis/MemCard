@@ -1,6 +1,6 @@
 # MemCard
 
-Version **0.6** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+Version **0.7** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
@@ -18,11 +18,12 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | Control | Function |
 | --- | --- |
 | HOME | PAD (at power-on) / BREAK (same view) |
+| Key lights | BREAK, while playing: the white key of the slice sounding |
 | PRESETS | BREAK: scene. PAD: pad sound (Cloud, Moss, Lagoon, Breeze, Ocean, Mist, Dune, Cascade, Moon, Meadow, Snow, River, Rain) |
 | PLAY | Start and stop |
 | REC | Record what you play (slices, chords, voices) into a 2-bar loop; again stops recording; SEL + REC empties it. PLAY replays it |
 | OCT - / + | Pad octave, -1 to +1 |
-| ALGORITHM | Break variations: 0 = as recorded, higher shuffles more |
+| ALGORITHM | Break variations: 0 = as recorded; higher takes more pieces, from farther away and plays some backwards |
 | BREAK: white keys | 16 slices; while holding one, for that key: K1 length, K2 pitch, K3 mode (loop, ping-pong, reverse, one shot), K4 decay |
 | BREAK and PAD: black keys | Effects and voices (one-shots); SEL + first two: FX 49, FX 53 |
 | K1-K4 | Break level, pad level, space, BPM |

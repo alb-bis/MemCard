@@ -39,7 +39,7 @@ static void intro_first(uint32_t ms)         /* the whole screen, drawn as two b
         for (int y = 0; y < 120; y++) {
             int sy = y + 120 * band, cy = clamp((sy - 48) / 2, 0, PH - 1);  /* the sky's edges run on, up and down */
             for (int x = 0; x < 240; x++) {
-                const uint8_t *p = cpx[cy][x / 2];
+                const uint8_t *p = sy < 48 ? edge[0][x / 2] : sy >= 192 ? edge[1][x / 2] : cpx[cy][x / 2];
                 int c[3];
                 for (int k = 0; k < 3; k++) {
                     c[k] = mixi(p[k], white[k], veil);

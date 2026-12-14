@@ -7,6 +7,7 @@
 #define PH 72
 static uint8_t cpx[PH][PW][3] PLAT_POOL;
 static uint8_t tex[48][32][3] PLAT_POOL;
+static uint8_t edge[2][PW][3] PLAT_POOL;   /* the sky's first and last rows without the card: the intro runs them on */
 
 static void texel(uint8_t t[48][32][3], int x, int y, int r, int g, int b)
 {
@@ -262,12 +263,15 @@ static void card_render(uint32_t ms, float ang, float hour)    /* hour < 0: the 
     pv_t f[NP], r[NP];
     if (hour < 0.0f) intro_sky(ms);
     else sky_render(ms, hour);
+    for (int x = 0; x < PW; x++)
+        for (int k = 0; k < 3; k++) { edge[0][x][k] = cpx[0][x][k]; edge[1][x][k] = cpx[PH - 1][x][k]; }
+    float zoom = hour < 0.0f ? 164.0f : 182.0f;                     /* the intro's card stays inside its picture */
     for (int back_i = 0; back_i < 2; back_i++)
         for (int i = 0; i < NP; i++) {
             float x = OX[i], y = OY[i], z = back_i ? 4.0f : -4.0f;
             float x1 = x * ca + z * sa, z1 = -x * sa + z * ca;       /* spin */
             float x2 = x1 * tc - y * tz, y2 = x1 * tz + y * tc;      /* tilt */
-            float s = 182.0f / (150.0f + z1);
+            float s = zoom / (150.0f + z1);
             pv_t *o = back_i ? &r[i] : &f[i];
             o->x = (float)(int)(60.0f + x2 * s);                      /* snap to the pixel */
             o->y = (float)(int)(36.0f + bob + y2 * s);
