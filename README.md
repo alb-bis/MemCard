@@ -1,6 +1,6 @@
 # MemCard
 
-Version **0.7** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+Version **0.8** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
@@ -31,6 +31,8 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | PAD: SELECT | Chord type: m7 (the start), M7, m9, M9, 7, 9, sus2, sus4, add9, m11, 6, m, maj |
 | SEQ | Pad steps. SEQ again starts / stops the sequence (off by default, PLAY stops it); HOME leaves: black keys 1-4 pick a step, white keys put a chord in it, SELECT sets its type, REC clears it |
 | FX | Effects page (below) |
+| ENV | The pad's shape: K1 attack, K2 release, K3 tone, K4 pump (how much it ducks under the break). 50 = as the preset |
+| LFO | The pad's movement: K1 wobble, K2 tremolo, K3 rate (50 = the preset's, else in time), K4 sweep (0 = off). A new pad resets ENV and LFO; SAVE keeps them |
 | EDIT | EQ: SELECT picks BREAK, PAD or ALL; K1 low, K2 mid, K3 high (50 = flat) |
 | GLO | CPU now and peak, audio dropouts, version |
 | SEL + K1-K4 | DJ filter of the break, DJ filter of the pads (middle: off, left: low-pass, right: high-pass), colour, motion |
@@ -39,9 +41,11 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 ## Home sky
 
 A day in 24 minutes, one minute an hour, starting at 06:00 when the intro ends: the sun and then the moon cross the
-sky.
+sky. Now and then a small dragon flies by, far off (at least a minute apart).
 
 ## Scenes
+
+The synth starts on scene 2 (MARS), unless a saved state says otherwise.
 
 One per built-in break (5), then one for each loaded user slot. While playing, a new scene comes in at the next
 two-bar line. Edits to a scene (tempo, space, steps, chord type) are kept with SAVE.

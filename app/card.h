@@ -143,6 +143,45 @@ static void celestial(float hour)
         }
 }
 
+/* a little dragon of our own, far off: now and then it crosses in front of the mountains. At least a minute between
+ * one passage and the next. b: body, w: wing, h: head; drawn flying to the right */
+#define DRAGON_GAP_MS 60000u                 /* never less than this */
+#define DRAGON_MORE_MS 120000u               /* and up to this much more */
+#define DRAGON_MS 8000u                      /* one crossing */
+static const char *const DRAGON[3][7] = {
+    {"...w.......", "...ww......", "....www..hh", "t...wwwbbhh", ".tbbbbbbb..", "....b..b...", "..........."},
+    {"...........", ".........hh", "..wwwww.bhh", "t.wwwwbbb..", ".tbbbbbbb..", "....b..b...", "..........."},
+    {"...........", ".........hh", "t.......bhh", ".tbbbbbbb..", "....wwww...", "....www....", "....w......"}};
+
+static void dragon(uint32_t ms, const int *haze)
+{
+    static uint32_t seed = 0x51D7A3u, start;
+    static int8_t dir = 1, high;
+    static uint8_t set;
+    if (!set || (int32_t)(ms - start) >= (int32_t)DRAGON_MS) {      /* plan the next one */
+        seed ^= ms;                          /* when you look differs each time, so do the waits */
+        seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+        start = ms + DRAGON_GAP_MS + seed % DRAGON_MORE_MS;
+        dir = seed & 0x100u ? 1 : -1;
+        high = (int8_t)(seed >> 9 & 7u);
+        set = 1;
+    }
+    int32_t t = (int32_t)(ms - start);
+    if (t < 0) return;
+    int x0 = -12 + (int)((uint32_t)t * (PW + 12u) / DRAGON_MS);
+    if (dir < 0) x0 = PW - 11 - x0;
+    int y0 = 30 + high + (int)(2.0f * fm_sinf((float)t * 0.004f));
+    static const uint8_t WING[4] = {0, 1, 2, 1};
+    const char *const *f = DRAGON[WING[(uint32_t)t / 180u % 4u]];
+    for (int r = 0; r < 7; r++)
+        for (int i = 0; i < 11; i++) {
+            char c = f[r][dir > 0 ? i : 10 - i];
+            if (c == '.') continue;
+            int rr = c == 'w' ? 52 : 22, gg = c == 'w' ? 74 : 30, bb = c == 'w' ? 168 : 100;        /* night blue */
+            put(x0 + i, y0 + r, mixi(rr, haze[0], 40), mixi(gg, haze[1], 40), mixi(bb, haze[2], 40), 256);
+        }
+}
+
 static void sky_render(uint32_t ms, float hour)
 {
     static const int stop[6] = {0, 18, 30, 38, 45, 72};
@@ -191,6 +230,7 @@ static void sky_render(uint32_t ms, float hour)
                 put(x, y, cl[0], cl[1], cl[2], clamp((int)(s * 90.0f), 0, 180) * clamp(66 - y, 0, 16) / 16);
             }
         }
+    dragon(ms, mt);                          /* in front of the mountains */
 }
 
 /* the intro's own sky: a night going down into orange, long thin blades of cloud opening from the horizon, still

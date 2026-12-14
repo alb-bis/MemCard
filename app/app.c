@@ -8,7 +8,7 @@
 static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
 static const char *const ROOTS[7] = {"D", "E", "F", "G", "A", "Bb", "C"};
 
-enum { PG_BREAK, PG_PAD, PG_SEQ, PG_FX, PG_GLO, PG_EQ };
+enum { PG_BREAK, PG_PAD, PG_SEQ, PG_FX, PG_GLO, PG_EQ, PG_ENV, PG_LFO };
 #define FX_ALL NT                            /* FX page target: break, pad or both */
 #define FX_TAP 350u                          /* shorter than this latches, longer is momentary */
 #define FX_CLEAR (NKEYS - 1)
@@ -43,9 +43,9 @@ void app_init(void)
     st.slice = -1; st.audition = -1; st.shot = -1;
     for (int k = 0; k < 16; k++) kset[k] = (keyset_t){2, 0, KM_LOOP, 0};
     st.djf[0] = st.djf[1] = 50;
-    st.brk_vol = 80; st.pad_vol = 60; st.color = 70; st.motion = 30;
+    st.brk_vol = 80; st.pad_vol = 70; st.color = 70; st.motion = 30;
     st.bpm = 0.0f; st.space = scene[0].space;      /* 0: scene 1 takes its break's own tempo */
-    scene_enter(0, 1);
+    scene_enter(1, 1);                             /* power-on: scene 2, MARS */
     tex_init();
     waves_init();
 }
@@ -99,7 +99,7 @@ static void say_chord(int32_t deg, int32_t type)
 {
     char t[12];
     chord_name(t, deg, type);
-    app_say("CHORD", t);
+    app_say(t, "");                          /* short: the beats stay in sight while playing */
 }
 
 static void dj_knob(int32_t d, int i, const char *name)     /* steps of 5: the middle is always met again */
@@ -125,6 +125,7 @@ static struct saved {
     uint8_t fx_am[NT][NAM], eq[NT][NEQ], djf[NT];
     uint8_t scn, pad, brk_vol, pad_vol, color, motion, vary;
     int8_t oct;
+    uint8_t shape[NSHAPE];                   /* added in 0.8: an older save stops before it */
 } sv;
 _Static_assert(sizeof(struct saved) <= PLAT_STORE_MAX, "the saved state must fit one object");
 
@@ -148,12 +149,16 @@ static void state_save(void)
     }
     sv.scn = st.scn_next; sv.pad = st.pad; sv.oct = st.oct; sv.vary = st.vary;
     sv.brk_vol = st.brk_vol; sv.pad_vol = st.pad_vol; sv.color = st.color; sv.motion = st.motion;
+    for (int i = 0; i < NSHAPE; i++) sv.shape[i] = shape[i];
     app_say(plat_store_save(OBJ_SETTINGS, &sv, sizeof sv) ? "SAVE FAILED" : "SAVED", "");
 }
 
 static void state_load(void)                 /* nothing saved (or another layout): the defaults stay */
 {
-    if (plat_store_load(OBJ_SETTINGS, &sv, sizeof sv) != (int)sizeof sv || sv.magic != SAVE_MAGIC) return;
+    int n = plat_store_load(OBJ_SETTINGS, &sv, sizeof sv);
+    if ((n != (int)sizeof sv && n != (int)__builtin_offsetof(struct saved, shape)) || sv.magic != SAVE_MAGIC) return;
+    if (n == (int)sizeof sv)
+        for (int i = 0; i < NSHAPE; i++) shape[i] = sv.shape[i];
     memcpy(scene, sv.scene, sizeof scene);
     memcpy(kset, sv.kset, sizeof kset);
     for (int i = 0; i < NLOOP; i++) {
@@ -279,13 +284,17 @@ static void input(void)
     if (down & 1u << B_FX) page(ui.page == PG_FX ? ui.home : PG_FX);
     if (down & 1u << B_GLO) page(ui.page == PG_GLO ? ui.home : PG_GLO);
     if (down & 1u << B_EDIT) page(ui.page == PG_EQ ? ui.home : PG_EQ);
+    if (down & 1u << B_ENV) page(ui.page == PG_ENV ? ui.home : PG_ENV);
+    if (down & 1u << B_LFO) page(ui.page == PG_LFO ? ui.home : PG_LFO);
     /* BREAK or PAD: EDIT and GLO keep the keys, SELECT and PRESETS of the one you came from */
     int pad_mode = ui.page == PG_SEQ || ui.home == PG_PAD;
-    int plays = ui.page == PG_BREAK || ui.page == PG_PAD || ui.page == PG_EQ || ui.page == PG_GLO;
+    int plays = ui.page == PG_BREAK || ui.page == PG_PAD || ui.page == PG_EQ || ui.page == PG_GLO
+              || ui.page == PG_ENV || ui.page == PG_LFO;
     if (dp) {
         if (pad_mode) {       /* the pad sound */
             st.pad = (uint8_t)((st.pad + NPRE + (dp > 0 ? 1u : NPRE - 1u)) % NPRE);
             cur_chord = -1;                                  /* what is sounding moves to the new one */
+            shape_reset();                                   /* each pad starts as it is */
             app_say("PAD", PRE[st.pad].name);
         } else
             scene_step(dp);
@@ -371,6 +380,14 @@ static void input(void)
         }
         if (d3) { k->mode = (uint8_t)clamp(k->mode + (d3 > 0 ? 1 : -1), 0, NKMODE - 1); app_say("MODE", MODE[k->mode]); }
         if (d4) { k->decay = (uint8_t)clamp(k->decay + d4, 0, 10); num(t, k->decay); app_say("DECAY", k->decay ? t : "OFF"); }
+    } else if (ui.page == PG_ENV || ui.page == PG_LFO) {
+        static const char *const N[NSHAPE] = {"ATTACK", "RELEASE", "TONE", "PUMP", "WOBBLE", "TREMOLO", "RATE",
+                                              "SWEEP"};
+        const int32_t d[4] = {d1, d2, d3, d4};
+        for (int k = 0; k < 4; k++) {
+            int i = (ui.page == PG_LFO ? 4 : 0) + k;
+            knob(d[k], &shape[i], N[i]);
+        }
     } else if (ui.page != PG_GLO) {
         if (btn >> B_SEL & 1u) {
             dj_knob(d1, T_BREAK, "BREAK FILTER");
@@ -391,6 +408,8 @@ static void input(void)
     for (int i = 0; i < NT; i++)             /* EDIT lit: the EQ is not flat */
         for (int k = 0; k < NEQ; k++)
             if (eq_v[i][k] != 50) lit |= 1u << B_EDIT;
+    if (ui.page == PG_ENV) lit |= 1u << B_ENV;
+    if (ui.page == PG_LFO) lit |= 1u << B_LFO;
     if (st.rec) lit |= 1u << B_REC;
     if (st.oct < 0) lit |= 1u << B_OCTDN;
     if (st.oct > 0) lit |= 1u << B_OCTUP;
@@ -403,9 +422,11 @@ static void input(void)
 
 void app_input_only(void) { input(); }
 
+#include "psfont.h"
+
 static void center(int32_t x, int32_t y, int32_t w, const felucca_font_t *f, const char *s, uint16_t c)
 {
-    cv_text(x + (w - text_w(f, s)) / 2, y, f, s, c);
+    ps_text(x + (w - ps_w(f, s)) / 2, y, f, s, c);
 }
 
 #define INK RGB(232, 228, 250)
@@ -443,7 +464,11 @@ static void draw_pad_wave(void)              /* the pad sample, with the playhea
         int32_t h = 1 + (env ? env[x] : 6), d = x - head;
         cv_rect(8 + x, 16 - h, 1, 2 * h, d >= -7 && d < 7 ? HI : SOFT);
     }
-    center(0, 30, 240, &FONT_XS, PRE[st.pad].name, SOFT);
+    char t[24] = "";
+    if (ui.page == PG_ENV) cat(t, "ENV: ");
+    if (ui.page == PG_LFO) cat(t, "LFO: ");
+    cat(t, PRE[st.pad].name);
+    center(0, 29, 240, &FONT_XS, t, t[3] == ':' ? HI : SOFT);
 }
 
 static void draw_bottom(void)
@@ -452,13 +477,16 @@ static void draw_bottom(void)
     if (ui.page == PG_BREAK) draw_break_wave();
     else draw_pad_wave();
     static const char *const KN[4] = {"BREAK", "PAD", "SPACE", "BPM"};
+    static const char *const SN[NSHAPE] = {"ATTACK", "RELEASE", "TONE", "PUMP", "WOBBLE", "TREMOLO", "RATE", "SWEEP"};
+    const int shaping = ui.page == PG_ENV || ui.page == PG_LFO, at = ui.page == PG_LFO ? 4 : 0;
     const int32_t v[4] = {st.brk_vol, st.pad_vol, st.space, ((int32_t)st.bpm - 80) * 100 / 140};
     for (int i = 0; i < 4; i++) {
         int32_t x = 4 + i * 59;
-        center(x, 44, 55, &FONT_XS, KN[i], SOFT);
-        cv_rect(x + 2, 62, 51, 5, LINE);
-        cv_rect(x + 2, 62, 51 * v[i] / 100, 5, HI);
+        center(x, 40, 55, &FONT_XS, shaping ? SN[at + i] : KN[i], SOFT);
+        cv_rect(x + 2, 52, 51, 4, LINE);
+        cv_rect(x + 2, 52, 51 * (shaping ? shape[at + i] : v[i]) / 100, 4, HI);
     }
+    center(0, 59, 240, &FONT_XS, "MemCard ver. " APP_VERSION "  by alb:bis", PS_FAINT);
     cv_blit(0, 168);
 }
 
@@ -467,6 +495,43 @@ static uint32_t day_t0;
 static float day_hour(void)
 {
     return (float)((plat_ms() - day_t0 + 6u * 60000u) % (24u * 60000u)) / 60000.0f;
+}
+
+/* the beats as four cut gems of one shape, our own drawing: red, green, violet, yellow. d, m, l: the facets' shades; w: glint */
+static const char *const GEM[13] = {
+    "....lllllll....", "...lwwllllmm...", "..lwwllllmmmm..", ".llllllmmmmmmm.", "lllllllmmmmmmmd", "mlllmmmmmmmdddd",
+     ".mmmmmmmmddddd.", "..mmmmmmddddd..", "...mmmmddddd...", "....mmmdddd....", ".....mmddd.....", "......mdd......",
+     ".......d......."};
+static const uint8_t GEM_RGB[4][3] = {{224, 32, 48}, {24, 184, 72}, {118, 52, 210}, {255, 196, 16}};
+
+static void gem(int32_t x, int32_t y, int which, int lit)
+{
+    const uint8_t *c = GEM_RGB[which];
+    int k = lit ? 256 : 88;                  /* waiting its turn: the same stone in the shade */
+    uint16_t m = RGB(c[0] * k >> 8, c[1] * k >> 8, c[2] * k >> 8);
+    uint16_t d = RGB(c[0] * k >> 9, c[1] * k >> 9, c[2] * k >> 9);
+    uint16_t l = RGB((c[0] + 255) / 2 * k >> 8, (c[1] + 255) / 2 * k >> 8, (c[2] + 255) / 2 * k >> 8);
+    uint16_t w = lit ? RGB(255, 255, 255) : l;
+    for (int r = 0; r < 13; r++)
+        for (int i = 0; i < 15; i++) {
+            char p = GEM[r][i];
+            if (p != '.') cv_pset(x + i, y + r, p == 'd' ? d : p == 'm' ? m : p == 'l' ? l : w);
+        }
+}
+
+static void draw_beats(void)                 /* in the header: the bar's four beats, the one playing lit and raised */
+{
+    int32_t beat = st.playing ? (int32_t)((uint32_t)(song >> 34) & 3u) : -1;
+    for (int b = 0; b < 4; b++) {
+        int lit = b == beat;
+        int32_t x = 80 + b * 22, y = lit ? 4 : 7;
+        gem(x, y, b, lit);
+        if (lit) {                           /* a glint at its shoulder */
+            uint16_t w = RGB(255, 255, 255);
+            cv_rect(x + 13, y - 2, 1, 5, w);
+            cv_rect(x + 11, y, 5, 1, w);
+        }
+    }
 }
 
 static void draw_body(void)
@@ -516,21 +581,21 @@ static void draw_fx(void)
             int32_t x = 4 + 60 * i;
             if (i == ui.fx_to) cv_rect(x, o + 2, 54, 20, tc[i]);
             else cv_rect(x, o + 20, 54, 2, LINE);
-            center(x, o + 4, 54, &FONT_S, TO[i], i == ui.fx_to ? C_BLACK : SOFT);
+            center(x, o + 7, 54, &FONT_XS, TO[i], i == ui.fx_to ? C_BLACK : SOFT);
         }
         for (int i = 0; i < NKEYS; i++) {
             int32_t x = 2 + 80 * (i / 9), y = o + 26 + 18 * (i % 9);
             int lit = i < NFX && (on >> i & 1u);
             const char *name = i < NFX ? NAME[i] : "CLEAR";
             cv_rect(x, y, 77, 16, lit ? col : RGB(34, 30, 52));
-            cv_text(x + 2, y + 1, &FONT_XS, KEY[i % 12], lit ? C_BLACK : SOFT);
-            cv_text(x + 75 - text_w(&FONT_XS, name), y + 1, &FONT_XS, name, lit ? C_BLACK : i < NFX ? INK : HI);
+            ps_text(x + 2, y + 1, &FONT_XS, KEY[i % 12], lit ? C_BLACK : SOFT);
+            ps_text(x + 75 - ps_w(&FONT_XS, name), y + 1, &FONT_XS, name, lit ? C_BLACK : i < NFX ? INK : HI);
         }
         for (int i = 0; i < NAM; i++) {
             int32_t x = 4 + 59 * i, v = fx_am[ui.fx_to < NT ? ui.fx_to : 0][i];
-            cv_text(x, o + 192, &FONT_XS, AM[i], SOFT);
+            ps_text(x, o + 192, &FONT_XS, AM[i], SOFT);
             num(t, v);
-            cv_text(x, o + 209, &FONT_S, t, INK);
+            ps_text(x, o + 209, &FONT_S, t, INK);
             cv_rect(x, o + 232, 52, 4, LINE);
             cv_rect(x, o + 232, 52 * v / 100, 4, col);
         }
@@ -552,7 +617,7 @@ static void draw_eq(void)
             int32_t x = 4 + 60 * i;
             if (i == ui.eq_to) cv_rect(x, o + 2, 54, 20, tc[i]);
             else cv_rect(x, o + 20, 54, 2, LINE);
-            center(x, o + 4, 54, &FONT_S, TO[i], i == ui.eq_to ? C_BLACK : SOFT);
+            center(x, o + 7, 54, &FONT_XS, TO[i], i == ui.eq_to ? C_BLACK : SOFT);
         }
         for (int k = 0; k < NEQ; k++) {
             int32_t x = 20 + 72 * k, v = eq_v[ui.eq_to < NT ? ui.eq_to : 0][k];
@@ -578,14 +643,14 @@ static void draw_glo(void)
     for (int band = 0; band < 2; band++) {
         int32_t o = -120 * band;
         cv_begin(240, 120, C_BLACK);
-        cv_text(12, o + 14, &FONT_S, "SETUP", INK);
+        ps_text(12, o + 14, &FONT_S, "SETUP", INK);
         for (int i = 0; i < 4; i++) {
             int32_t y = o + 62 + 32 * i;
             const char *val = i < 3 ? v[i] : APP_VERSION;
-            cv_text(12, y, &FONT_S, L[i], SOFT);
-            cv_text(228 - text_w(&FONT_S, val), y, &FONT_S, val, i == 1 ? INK : HI);
+            ps_text(12, y, &FONT_S, L[i], SOFT);
+            ps_text(228 - ps_w(&FONT_S, val), y, &FONT_S, val, i == 1 ? INK : HI);
         }
-        cv_text(12, o + 214, &FONT_XS, "HOME: EXIT", SOFT);
+        ps_text(12, o + 214, &FONT_XS, "HOME: EXIT", SOFT);
         cv_blit(0, 120u * (uint32_t)band);
     }
 }
@@ -634,7 +699,7 @@ static void draw(void)
     if (ui.page == PG_FX) { draw_fx(); return; }
     if (ui.page == PG_GLO) { draw_glo(); return; }
     if (ui.page == PG_EQ) { draw_eq(); return; }
-    if (ui.page == PG_PAD)                   /* top left: the chord type */
+    if (ui.page == PG_PAD || ((ui.page == PG_ENV || ui.page == PG_LFO) && ui.home == PG_PAD))  /* the chord type */
         cat(head, CHTYPE[scene[st.scn].ltype].name);
     else {
         cat(head, "S");
@@ -642,15 +707,17 @@ static void draw(void)
         cat(head, t);
         cat(head, " ");
         cat(head, brk_name(st.scn));
-        if (ui.page == PG_SEQ) cat(head, " SEQ");
     }
     cv_begin(240, 24, C_BLACK);
     num(t, (int32_t)st.bpm);
-    if (plat_ms() < ui.msg_until) cv_text(8, 4, &FONT_S, ui.msg, HI);
-    else cv_text(8, 4, &FONT_S, head, INK);
-    cv_text(232 - text_w(&FONT_S, t), 4, &FONT_S, t, st.playing ? HI : SOFT);
+    int msg = plat_ms() < ui.msg_until;
+    const char *left = msg ? ui.msg : head;
+    int wide = ps_w(&FONT_S, left) > 66;     /* room for the beats: a long name goes small, a long message covers them */
+    ps_text(8, wide ? 7 : 4, wide ? &FONT_XS : &FONT_S, left, msg ? HI : INK);
+    if (!msg || ps_w(&FONT_XS, left) <= 68) draw_beats();
+    ps_text(232 - ps_w(&FONT_S, t), 4, &FONT_S, t, st.playing ? HI : SOFT);
     if (st.rec || loop_n)                    /* a dot by the tempo: red recording, dim when there is a loop */
-        cv_rect(232 - text_w(&FONT_S, t) - 14, 9, 7, 7, st.rec ? RGB(240, 60, 70) : SOFT);
+        cv_rect(232 - ps_w(&FONT_S, t) - 14, 9, 7, 7, st.rec ? RGB(240, 60, 70) : SOFT);
     cv_blit(0, 0);
     draw_body();
     draw_bottom();

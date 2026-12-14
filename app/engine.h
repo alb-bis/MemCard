@@ -60,6 +60,12 @@ static struct {
     volatile uint8_t rec;                /* what is played by hand goes into the loop */
 } st;
 
+/* the pad's shape (ENV) and movement (LFO), 0..100. 50: as the preset has it; SWEEP: 0 is off */
+enum { SH_ATT, SH_REL, SH_TONE, SH_PUMP, SH_WOB, SH_TREM, SH_RATE, SH_SWEEP, NSHAPE };
+static volatile uint8_t shape[NSHAPE] = {50, 50, 50, 50, 50, 50, 50, 0};
+static void shape_reset(void) { for (int i = 0; i < NSHAPE; i++) shape[i] = i == SH_SWEEP ? 0 : 50; }
+
+
 /* how each white key loops its slice */
 enum { KM_LOOP, KM_PINGPONG, KM_REVERSE, KM_ONESHOT, NKMODE };
 typedef struct { uint8_t len; int8_t pitch; uint8_t mode, decay; } keyset_t;
@@ -602,34 +608,64 @@ static void engine_frame(float *outl, float *outr)
     b *= (float)st.brk_vol * 0.009f;
 
     const preset_t *p = &PRE[st.pad];
-    lfo_pos = FRAC(lfo_pos + p->hz / SR);
+    /* ENV and LFO: the knobs' factors, worked out now and then */
+    static float att_mul = 1.0f, rel_mul = 1.0f, tone_mul = 1.0f, tone_air, vib, trem, hz, period, sweep, pump = 1.0f;
+    static uint32_t tick;
+    if (!(tick++ & 63u)) {
+        float a = (float)shape[SH_ATT] - 50.0f, r = (float)shape[SH_REL] - 50.0f, t = (float)shape[SH_TONE] - 50.0f;
+        att_mul = fm_exp2f(a < 0.0f ? -a * 0.12f : -a * 0.08f);       /* left: at once; right: very slowly */
+        rel_mul = fm_exp2f(r < 0.0f ? -r * 0.1f : -r * 0.06f);        /* left: cut; right: a long tail */
+        tone_mul = fm_exp2f(t * 0.04f);                                /* two octaves of filter either way */
+        tone_air = t > 0.0f ? t * 0.012f : 0.0f;
+        float w = (float)shape[SH_WOB] / 50.0f, m = (float)shape[SH_TREM] / 50.0f;
+        vib = w <= 1.0f ? p->vib * w : p->vib + (0.016f - p->vib) * (w - 1.0f);
+        trem = m <= 1.0f ? p->trem * m : p->trem + (0.45f - p->trem) * (m - 1.0f);
+        int rt = shape[SH_RATE];                                       /* 50: the preset's own speed; else in time */
+        static const uint8_t SIXT[8] = {64, 32, 16, 8, 4, 3, 2, 1};
+        period = rt == 50 ? 0.0f : (float)SIXT[rt < 50 ? rt * 4 / 50 : 4 + (rt - 51) * 4 / 50];
+        hz = p->hz > 0.0f ? p->hz : 1.0f;
+        sweep = (float)shape[SH_SWEEP] * 0.009f;
+        pump = (float)shape[SH_PUMP] / 50.0f;
+    }
+    if (period > 0.0f && st.playing)         /* locked to the bar */
+        lfo_pos = FRAC((float)((uint32_t)(song >> 32) % 64u) / period
+                       + (float)(uint32_t)(song >> 8 & 0xFFFFFFu) / 16777216.0f / period);
+    else
+        lfo_pos = FRAC(lfo_pos + (period > 0.0f ? 1.0f / (period * spb) : hz / SR));
     float lfo = fm_sin_turns(lfo_pos);
-    vib_mul = 1.0f + p->vib * lfo;
+    vib_mul = 1.0f + vib * lfo;
     float pl = 0.0f, pr = 0.0f;
     for (int i = 0; i < NVOICES; i++) {
         voice_t *v = &vo[i];
         if (!v->on) continue;
-        v->env += v->gate ? (1.0f - v->env) * v->att : -v->env * v->rel;
+        if (v->gate) v->rel = p->rel * rel_mul;
+        v->env += v->gate ? (1.0f - v->env) * fm_clampf(v->att * att_mul, 0.0f, 0.01f) : -v->env * v->rel;
         if (!v->gate && v->env < 0.005f) { v->on = 0; continue; }
         float s = v_read(v) * v->env * v->gain;
         pl += s * v->l;
         pr += s * v->r;
     }
     static float fl, fr;
-    float k = fm_clampf((0.08f + 0.0092f * (float)st.color) * p->tone, 0.02f, 1.0f);
+    float k = fm_clampf((0.08f + 0.0092f * (float)st.color) * p->tone * tone_mul, 0.02f, 1.0f);
+    if (sweep > 0.0f) {                      /* SWEEP: closes and opens again over four bars */
+        static float at;
+        at = st.playing ? (float)((uint32_t)(song >> 32) % 64u) / 64.0f : FRAC(at + 1.0f / (64.0f * spb));
+        k *= 1.0f - sweep * (0.5f - 0.5f * fm_sin_turns(FRAC(at + 0.25f)));
+        if (k < 0.012f) k = 0.012f;
+    }
     fl += (pl - fl) * k;
     fr += (pr - fr) * k;
     static float dl, dr;                         /* above 50, COLOR also lifts the treble */
-    float air = st.color > 50 ? (float)(st.color - 50) * 0.012f : 0.0f;
+    float air = (st.color > 50 ? (float)(st.color - 50) * 0.012f : 0.0f) + tone_air;
     dl += (fl - dl) * 0.35f;
     dr += (fr - dr) * 0.35f;
     float tl = fl + (fl - dl) * air, tr = fr + (fr - dr) * air;
     float ab = fm_fabsf(b);
     duck_env += (ab - duck_env) * (ab > duck_env ? 0.01f : 0.0008f);
-    float duck = 1.0f - clamp((int32_t)(duck_env * 1000.0f), 0, 450) * 0.001f;
+    float duck = 1.0f - fm_clampf(fm_clampf(duck_env, 0.0f, 0.45f) * pump, 0.0f, 0.9f);
     float g = (float)st.pad_vol * 0.0011f * duck;
-    pl = tl * g * (1.0f - p->trem * (0.5f + 0.5f * lfo));       /* both sides breathe together */
-    pr = tr * g * (1.0f - p->trem * (0.5f + 0.5f * lfo));
+    pl = tl * g * (1.0f - trem * (0.5f + 0.5f * lfo));       /* both sides breathe together */
+    pr = tr * g * (1.0f - trem * (0.5f + 0.5f * lfo));
     float shot = shots_frame() * 0.4f;           /* through the PAD effects and reverb, never ducked */
     pl += shot;
     pr += shot;

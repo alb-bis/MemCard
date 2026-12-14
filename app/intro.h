@@ -71,8 +71,8 @@ static void intro_name(uint32_t ms)
         }
         big_text(120 - (7 * 6 * 5 - 5) / 2, o + 100, "MEMCARD", 5, mixc(black, ink, k));
         const char *v = "v" APP_VERSION;
-        cv_text((240 - text_w(&FONT_S, v)) / 2, o + 158, &FONT_S, v, mixc(black, sun, k));
-        cv_text((240 - text_w(&FONT_XS, "by alb:bis")) / 2, o + 206, &FONT_XS, "by alb:bis", mixc(black, soft, k));
+        ps_text((240 - ps_w(&FONT_S, v)) / 2, o + 158, &FONT_S, v, mixc(black, sun, k));
+        ps_text((240 - ps_w(&FONT_XS, "by alb:bis")) / 2, o + 206, &FONT_XS, "by alb:bis", mixc(black, soft, k));
         cv_blit(0, 120u * (uint32_t)band);
     }
 }
