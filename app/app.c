@@ -182,7 +182,7 @@ static void state_load(void)                 /* nothing saved (or another layout
     int v92 = (int)((__builtin_offsetof(struct saved, bass_oct) + 3u) & ~3u);     /* 0.9.2's size */
     if ((n != (int)sizeof sv && n != v8 && n != v9 && n != v91 && n != v92) || sv.magic != SAVE_MAGIC) return;
     if (n >= v91) {
-        for (uint32_t i = 0; i < NALL; i++) bass_sel[i] = sv.bass_sel[i];
+        for (uint32_t i = 0; i < NALL; i++) bass_sel[i] = bass_pend[i] = sv.bass_sel[i];
         bass_vol = sv.bass_vol;
     }
     if (n != v8)
@@ -392,8 +392,9 @@ static void input(void)
               || ui.page == PG_ENV || ui.page == PG_LFO || ui.page == PG_BASS;
     if (dp) {
         if (ui.page == PG_BASS) {                            /* the bass line, of this break */
-            uint32_t i = (bass_sel[st.scn] + (dp > 0 ? 1u : NBASSL - 1u)) % NBASSL;
-            bass_sel[st.scn] = (uint8_t)i;
+            uint32_t i = (bass_pend[st.scn] + (dp > 0 ? 1u : NBASSL - 1u)) % NBASSL;
+            bass_pend[st.scn] = (uint8_t)i;
+            if (!st.playing) bass_sel[st.scn] = (uint8_t)i;      /* playing: it waits for the next bar */
             menu_open(MN_BASS, i);
         } else if (pad_mode) {       /* the pad sound */
             st.pad = (uint8_t)((st.pad + NPRE + (dp > 0 ? 1u : NPRE - 1u)) % NPRE);
@@ -459,6 +460,8 @@ static void input(void)
         else if (ui.page == PG_FX) {
             ui.fx_to = (uint8_t)((ui.fx_to + NT + 1 + (ds > 0 ? 1 : -1)) % (NT + 1));
             fx_send();
+        } else if (ui.page == PG_SEQ && !(btn >> B_SEL & 1u)) {  /* SEQ: SELECT walks the steps; with SEL held it changes the type */
+            ui.cursor = (uint8_t)((ui.cursor + NSTEPS + (ds > 0 ? 1 : -1)) % NSTEPS);
         } else if (pad_mode) {                                  /* the chord type */
             int step = ui.page == PG_SEQ && sc->prog[ui.cursor] >= 0;
             int32_t t = (step ? sc->type[ui.cursor] : sc->ltype) + (ds > 0 ? 1 : -1);
@@ -576,10 +579,11 @@ static void draw_pad_wave(void)              /* the pad sample, with the playhea
         if (vo[i].on && vo[i].gate && (!v || vo[i].inc < v->inc)) v = &vo[i];
     const preset_t *p = &PRE[st.pad];
     uint32_t src = p->a >= S_DREAM ? p->a : p->b;         /* the computed side, if there is one: its cycle is drawn */
-    const int16_t *tab = src >= S_DREAM ? synpool + syn_off[src - S_DREAM][1] : 0;
+    const int16_t *tab = src >= S_DREAM ? synpool + syn_off[src - S_DREAM][1] : waves[src];   /* a made wave (DUNE) draws its own shape */
+    float k = src >= S_DREAM ? 13.0f / 30000.0f : 13.0f / 17000.0f;
     int32_t head = v && v->tab ? (int32_t)(v->frac * 224.0f / (float)WLEN) : -100;
     for (int x = 0; x < 224; x++) {
-        int32_t h = 1 + (tab ? (int32_t)fm_fabsf((float)tab[x * WLEN / 224] * (13.0f / 30000.0f)) : 6), d = x - head;
+        int32_t h = 1 + (tab ? (int32_t)fm_fabsf((float)tab[x * WLEN / 224] * k) : 6), d = x - head;
         cv_rect(8 + x, 16 - h, 1, 2 * h, d >= -7 && d < 7 ? HI : SOFT);
     }
     char t[24] = "";
@@ -625,7 +629,7 @@ static void draw_bass(void)                  /* the line's two bars, note by not
             }
         }
     }
-    ps_text(8, 29, &FONT_XS, BASSN[line], SOFT);
+    ps_text(8, 29, &FONT_XS, BASSN[bass_pend[st.scn] % NBASSL], line == bass_pend[st.scn] % NBASSL ? SOFT : HI);   /* the pick; gold until it plays */
 }
 
 static void draw_bottom(void)
@@ -770,9 +774,9 @@ static void draw_body(void)
         center(x, 62, 54, &FONT_XS, t, INK);
     }
     center(0, 6, 240, &FONT_XS, st.seq_on ? "SEQUENCE ON  (SEQ: STOP)" : "SEQ AGAIN: START", SOFT);
-    center(0, 22, 240, &FONT_XS, "BLACK KEYS 1-4: PICK STEP", SOFT);
+    center(0, 22, 240, &FONT_XS, "SELECT OR BLACK KEYS 1-4: PICK STEP", SOFT);
     center(0, 114, 240, &FONT_XS, "WHITE KEYS: CHORD", SOFT);
-    center(0, 128, 240, &FONT_XS, "SELECT: TYPE   SEL+ARP: CLEAR", SOFT);
+    center(0, 128, 240, &FONT_XS, "SEL+SELECT: TYPE   SEL+ARP: CLEAR", SOFT);
     draw_menu();
     cv_blit(0, 24);
 }

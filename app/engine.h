@@ -248,7 +248,7 @@ typedef struct {
 static const preset_t PRE[] = {
     /* name        a         b        up  wide  attack    release   tone   vib     trem  Hz    gain */
     {"CLOUD",       S_AIR,    S_GLASS, 12, 1.2f, 0.00004f, 0.00003f, 1.4f,  0.0f,   0.0f, 0.0f, 1.01f, 0.83f},
-    {"MOSS",     S_CREAM,  W_SOFT,   0, 1.0f, ATT,      REL,      0.45f, 0.0f,   0.0f, 0.0f, 0.96f, 0.93f},
+    {"MOSS",     S_CREAM,  W_SOFT,   0, 1.0f, ATT,      REL,      0.45f, 0.0f,   0.0f, 0.0f, 1.75f, 0.93f},
     {"LAGOON",     S_DREAM,  S_CREAM,  0, 2.5f, 0.00006f, 0.00004f, 0.7f,  0.004f, 0.0f, 0.35f, 0.76f, 0.98f},
     {"BREEZE",   W_CHOIR,  S_AIR,    0, 1.8f, 0.00007f, 0.00005f, 0.9f,  0.005f, 0.0f, 4.6f, 0.76f, 1.18f},
     {"OCEAN",       S_CFVA,   S_DREAM,  0, 1.8f, 0.00002f, 0.00002f, 0.8f,  0.0f,   0.55f, 0.25f, 2.11f, 0.60f},
@@ -257,7 +257,7 @@ static const preset_t PRE[] = {
     {"CASCADE",       W_SOFT,   S_GLASS,  0, 2.2f, 0.0006f,  0.00008f, 1.3f,  0.0f,   0.2f, 2.0f, 0.54f, 1.26f},
     {"MOON",  S_CREAM,  S_GLASS, 12, 1.0f, 0.00005f, 0.00003f, 0.55f, 0.0f,   0.0f, 0.0f, 0.98f, 0.98f},
     {"MEADOW",    S_AIR,    S_CFVA,   7, 1.3f, 0.00005f, 0.00004f, 1.0f,  0.0f,   0.0f, 0.0f, 0.92f, 1.23f},
-    {"SNOW",     S_GLASS,  S_AIR,  -12, 3.5f, 0.000018f,0.000018f,0.7f,  0.007f, 0.3f, 0.15f, 1.23f, 1.01f},
+    {"SNOW",     S_GLASS,  S_AIR,  -12, 3.5f, 0.000018f,0.000018f,0.7f,  0.007f, 0.3f, 0.15f, 2.20f, 1.01f},
     {"RIVER",    S_GLASS,  S_CREAM,  0, 2.4f, 0.00006f, 0.00004f, 0.8f,  0.004f, 0.0f, 0.4f, 0.69f, 0.98f},
     {"RAIN",     S_CREAM,  S_CFVA,   0, 2.0f, ATT,      REL,      0.4f,  0.009f, 0.1f, 0.8f, 1.31f, 1.32f},
     /* not in the list: the two the intro plays */
@@ -537,6 +537,7 @@ static float fill_read(float spb, uint32_t step, float x, uint32_t n16, float sr
 static int32_t cur_chord = -1;
 #define NBASSL 5
 static volatile uint8_t bass_sel[NALL], bass_vol = 70;
+static volatile uint8_t bass_pend[NALL];     /* the line picked; it takes over at the next bar (the screen shows this one) */
 static volatile int8_t bass_oct;             /* -1..1, OCT - / + on the BASS page */
 /* sixteenth, semitones over the root (99: the chord's third), length in sixteenths */
 typedef struct { uint8_t at; int8_t iv; uint8_t len; } bnote_t;
@@ -580,6 +581,14 @@ static float bass_frame(float spb)
     static int32_t left, seen = -1, deg, type;
     static int32_t bacc;
     if (cur_chord >= 0) deg = cur_chord & 255, type = cur_chord >> 8 & 31, bacc = ch_acc(cur_chord);    /* the last chord stays */
+    {                                        /* a new line waits for the first beat of the next bar */
+        static int32_t pseen = -1;
+        int32_t s16 = (int32_t)(uint32_t)(song >> 32);
+        if (s16 != pseen) {
+            pseen = s16;
+            if (!(s16 & 15) && bass_pend[st.scn] != bass_sel[st.scn]) bass_sel[st.scn] = bass_pend[st.scn];
+        }
+    }
     uint32_t line = bass_sel[st.scn] % NBASSL;
     int32_t root = 26 + (scale_note(deg) + bacc - 26) % 12 + 12 * bass_oct;             /* D1 .. Db2, an octave either way */
     if (!st.playing) { seen = -1; left = 0; target = 0.0f; }
