@@ -1,6 +1,6 @@
 # Sample origins
 
-Breaks and the Air pad come from freesound.org; the licence is the one shown on each sound's page.
+Breaks come from freesound.org; the licence is the one shown on each sound's page.
 
 | File | Source | Licence on the page | Note |
 | --- | --- | --- | --- |
@@ -9,6 +9,16 @@ Breaks and the Air pad come from freesound.org; the licence is the one shown on 
 | breaks/Amen_Remake_120.wav (first bar) | https://freesound.org/people/JapanYoshiTheGamer/sounds/576561/ | CC0 | remake made from scratch |
 | breaks/Amen_Bar_Dolfeus_137.wav | https://freesound.org/people/Dolfeus/sounds/43389/ | CC0 | **cut from The Winstons' recording: not safe** |
 | breaks/Obsidian_168.wav (first 2 bars) | https://freesound.org/people/midge-f/sounds/810427/ | CC0 | made in Loopmix |
-| pads/Air_Pad_Gs3_single_note.wav | https://freesound.org/people/lerwickdj/sounds/246139/ | CC0 | one note filtered out of a chord |
 
-Not recorded yet: the origin of the other pads, of `fx/` and of `vox/`.
+Not recorded yet: the origin of `fx/` and of `vox/`.
+
+## Pads
+
+The pads are synthesised: wavetables computed at start-up from the harmonic amplitudes, the loudness and the
+grain of five pad samples (DREAM, CREAM, AIR, GLASS, CFVA), measured with `sketch/gen_syn.py`. No pad sample is in the firmware
+or in this repository any more. The measured numbers are in `app/engine.h` and `sketch/syn_consts_*cycle.txt`.
+
+The five analysed files were kept outside the repository. Their origin is **not recorded**, except for AIR:
+`Air_Pad_Gs3_single_note.wav`, https://freesound.org/people/lerwickdj/sounds/246139/ (CC0, one note filtered out of a chord).
+The others were `Dream_Pad_01_single_note.wav`, `Cream_Pad_01_single_note.wav`, `Dream_Pad_04_single_note.wav` and
+`CFVA_Single_Note_B_03.wav`.

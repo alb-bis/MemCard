@@ -152,13 +152,37 @@ static void scenes_init(void)
 
 /* ---- pad presets, each made from the five pad samples and two tiny waves computed at start-up: each side of a voice
  * pair takes its own source, so a blend costs no extra voice ---- */
-enum { S_DREAM, S_CREAM, S_AIR, S_GLASS, S_CFVA, W_SOFT, W_CHOIR, NSRC };
-#define NWAVE (NSRC - W_SOFT)
+enum { W_SOFT, W_CHOIR, S_DREAM, S_CREAM, S_AIR, S_GLASS, S_CFVA, NSRC };   /* all of them waves, none a sample */
+#define NWAVE 2
+#define NSYN 5
+#define NMIP 3
+#define NHARM 44
 #define WLEN 512
+#define SYN_MMAX 4
+#define SYN_POOL (8 * 704)
 #define WBASE 28.77f                         /* the note a wave plays at, one step a sample */
 static int16_t waves[NWAVE][WLEN] PLAT_POOL;
+static int16_t synpool[SYN_POOL] PLAT_POOL;         /* the tables: three bands each, a few cycles long for the sources that need it */
+static uint16_t syn_off[NSYN][NMIP];     /* each source three times, with 44, 18 and 7 harmonics: no aliasing */
+#ifndef SYN_GRAIN
+#define SYN_GRAIN 1                           /* the quantisation grain of the 4-bit samples the tables replace (SNR 20-30 dB) */
+#endif
+static const float SYNQ[NSYN] = {0.066f, 0.068f, 0.095f, 0.030f, 0.049f};   /* its level against the voice (measured) */
+static float syn_ng[NSYN];
+static const float SYNU[NSYN] = {1.008f, 1.008f, 1.016f, 1.006f, 1.008f};    /* the second oscillator's offset, per source: AIR's partials are the farthest from whole multiples */
+static const float SYNW[NSYN] = {0.007f, 0.007f, 0.011f, 0.006f, 0.007f};    /* and how far each wanders */
+static float syn_g[NSYN];                            /* loudness of a table as the sample it replaces */
+static const uint8_t SYNB[NSYN] = {57, 69, 56, 64, 59};   /* the note each sample was recorded at: where the voicing tops out */
+/* the harmonics of the five sources, measured on the old samples (sketch/gen_syn.py); SYNR their loudness there */
+static const uint8_t SYNM[5] = {1,1,2,2,2};   /* cycles in each table */
+static const uint16_t SYNO[6] = {0,44,88,176,264,352};   /* where each source's harmonics start in SYNH */
+static const uint8_t SYNH[352] = {255,74,46,41,31,25,24,19,18,17,14,14,13,11,11,27,15,9,15,28,17,16,21,11,5,5,5,4,14,24,22,10,3,3,3,6,8,7,3,5,14,16,12,3,255,113,170,129,174,181,126,116,50,35,26,23,14,11,8,8,6,5,4,4,4,3,2,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,0,159,0,139,0,40,0,21,0,146,0,78,0,146,0,164,0,30,2,96,18,69,4,28,20,31,17,35,10,70,24,26,19,80,22,63,54,53,40,69,60,33,60,108,54,91,48,58,36,19,36,70,28,13,33,26,31,29,25,17,27,43,25,24,20,36,28,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,255,1,77,2,47,5,55,6,22,4,11,3,12,5,18,25,27,8,11,4,4,2,3,3,6,6,8,10,9,5,4,2,3,2,2,1,2,2,4,3,5,3,2,2,2,2,5,2,2,1,1,1,2,2,1,1,1,1,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,198,24,210,28,118,13,255,16,91,13,22,4,15,2,8,3,27,8,24,5,19,4,7,2,9,6,18,8,14,7,5,2,3,2,5,3,5,4,7,4,6,4,8,6,12,7,7,5,11,7,8,6,7,6,6,6,6,5,6,7,8,10,8,7,7,7,5,5,4,3,3,3,3,2,3,2,4,3,3,2,3,2,3,3,3,3,2};
+static const float SYNR[5] = {8457.8f, 6098.3f, 6514.1f, 8785.1f, 4265.8f};
+
+static void syn_init(void);
 static void waves_init(void)
 {
+    syn_init();
     static const float H[NWAVE][10] = {                      /* harmonics 1..10 */
         {1.0f, 0.42f, 0.22f, 0.13f, 0.08f, 0.05f, 0.03f, 0.02f},
         {0.7f, 0.5f, 0.6f, 0.12f, 0.08f, 0.1f, 0.3f, 0.28f, 0.1f},
@@ -173,6 +197,39 @@ static void waves_init(void)
                 if (!pass) { if (fm_fabsf(v) > peak) peak = fm_fabsf(v); }
                 else waves[w][i] = (int16_t)(v / peak * 17000.0f);
             }
+    }
+}
+static const uint8_t SYN_HMAX[NMIP] = {NHARM, 18, 7};          /* harmonics of each band's table */
+static const uint16_t SYN_CL[NMIP] = {512, 128, 64};           /* samples in a cycle of it: the upper bands have few harmonics, a short cycle is enough */
+static float syn_sum(int s, int m, uint32_t i)                  /* one point of a table: its harmonics (and, with SYNM > 1, the ones between) */
+{
+    const uint8_t *H = SYNH + SYNO[s];
+    const uint32_t TL = (uint32_t)SYN_CL[m] * SYNM[s];
+    float v = 0.0f;
+    for (int h = 0; h < SYN_HMAX[m] * (int)SYNM[s]; h++)
+        if (H[h]) v += (float)H[h] * fm_sin_turns(FRAC((float)(i * (uint32_t)(h + 1) % TL) / (float)TL + 0.13f * (float)(h * h) + 0.31f * (float)(s * h)));
+    return v;
+}
+static void syn_init(void)
+{
+    uint32_t at = 0;
+    for (int s = 0; s < NSYN; s++) {
+        float scale = 1.0f;
+        for (int m = 0; m < NMIP; m++) {
+            const uint32_t TL = (uint32_t)SYN_CL[m] * SYNM[s];
+            syn_off[s][m] = (uint16_t)at;
+            if (!m) {                                   /* the first band sets the scale (its peak) and the loudness, for all three */
+                float peak = 0.001f, acc = 0.0f;
+                for (uint32_t i = 0; i < TL; i++) { float a = fm_fabsf(syn_sum(s, 0, i)); if (a > peak) peak = a; }
+                scale = 30000.0f / peak;
+                for (uint32_t i = 0; i < TL; i++) { float v = syn_sum(s, 0, i) * scale; acc += v * v; }
+                syn_g[s] = SYNR[s] / fm_sqrtf(acc / (float)TL);
+                syn_ng[s] = SYN_GRAIN ? SYNR[s] / syn_g[s] * SYNQ[s] * 1.732f : 0.0f;
+            }
+            for (uint32_t i = 0; i < TL; i++)
+                synpool[at + i] = (int16_t)clamp((int32_t)(syn_sum(s, m, i) * scale), -32767, 32767);
+            at += TL;
+        }
     }
 }
 typedef struct {
@@ -211,38 +268,52 @@ static float lfo_pos, vib_mul = 1.0f;
 /* ---- pad voices ---- */
 typedef struct {
     uint8_t on, gate, pad;
-    float env, inc, frac, a, b, l, r;
+    float env, inc, frac, frac2, l, r;
     float att, rel, gain;
-    adpcm_t ad;
+    const int16_t *tab;
+    float tl, tsc; uint32_t mk;
+    float gain_syn, ng, dph, drate, d1, d2, uni_r, wander;
+    uint8_t dc;
+    uint8_t uni;                             /* a second oscillator, three cents off: the slow beating of a real pad */
 } voice_t;
 static voice_t vo[NVOICES];
+static uint32_t lcg = 12345u;
 
-/* the sample reader: from RAM, it is where the pads spend most */
-static PLAT_RAM_CODE void v_run(voice_t *v, const uint8_t *d, uint32_t len)
+#ifndef SYN_UNI
+#define SYN_UNI 1.008f                      /* the second oscillator, six cents off */
+#endif
+#ifndef SYN_DRIFT
+#define SYN_DRIFT 0.007f                     /* each oscillator wanders by up to seven cents, slowly and on its own */
+#endif
+#define UNI SYN_UNI
+static inline float w_at(const int16_t *w, float ph, uint32_t mk)
 {
-    while (v->frac >= 1.0f) {
-        v->frac -= 1.0f;
-        if (v->ad.pos >= len) { v->ad.pos = 0; v->ad.pred = 0; v->ad.idx = 0; }
-        v->a = v->b;
-        v->b = (float)ad_next(&v->ad, d) * (1.0f / 32768.0f);
-    }
+    uint32_t i = (uint32_t)ph & mk;
+    float a = (float)w[i], b = (float)w[(i + 1u) & mk];
+    return a + (b - a) * (ph - (float)(uint32_t)ph);
 }
-
+static uint32_t nrng = 2463534242u;
 static float v_read(voice_t *v)
 {
-    if (v->pad >= W_SOFT) {                  /* a wave: the phase runs on in "frac" */
-        v->frac += v->inc * vib_mul;
-        if (v->frac >= (float)WLEN) v->frac -= (float)WLEN;
-        uint32_t i = (uint32_t)v->frac & (WLEN - 1u);
-        const int16_t *w = waves[v->pad - W_SOFT];
-        float a = (float)w[i], b = (float)w[(i + 1u) & (WLEN - 1u)];
-        return (a + (b - a) * (v->frac - (float)(uint32_t)v->frac)) / 32768.0f;
+    if (!(v->dc++ & 15u)) {                  /* the wandering, worked out now and then */
+        v->dph = FRAC(v->dph + v->drate * 16.0f);
+        v->d1 = 1.0f + v->wander * fm_sin_turns(v->dph);
+        v->d2 = 1.0f + v->wander * fm_sin_turns(FRAC(v->dph * 1.37f + 0.3f));
     }
-    uint32_t len = PADS[v->pad].len;
-    const uint8_t *d = PADS[v->pad].d;
-    v->frac += v->inc * vib_mul;
-    if (v->frac >= 1.0f) PLAT_FAR(v_run)(v, d, len);
-    return v->a + (v->b - v->a) * v->frac;
+    float step = v->inc * v->tsc * vib_mul;
+    v->frac += step * v->d1;
+    if (v->frac >= v->tl) v->frac -= v->tl;
+    float s = w_at(v->tab, v->frac, v->mk);
+    if (v->uni) {
+        v->frac2 += step * v->uni_r * v->d2;
+        if (v->frac2 >= v->tl) v->frac2 -= v->tl;
+        s = 0.69f * (s + w_at(v->tab, v->frac2, v->mk));     /* two that drift apart add up to 3 dB less than one */
+    }
+    if (v->ng > 0.0f) {                      /* the grain */
+        nrng ^= nrng << 13; nrng ^= nrng >> 17; nrng ^= nrng << 5;
+        s += v->ng * (float)(int32_t)nrng * (1.0f / 2147483648.0f);
+    }
+    return s * (1.0f / 32768.0f);
 }
 
 /* D minor. The chord types are fixed shapes on the key's note */
@@ -271,7 +342,7 @@ static void chord_on(int32_t key)            /* degree | type << 8; < 0 = releas
         int32_t note = scale_note(deg) + CHTYPE[type].iv[n];
         if (n == 0 && note < 57) note += 12;
         const preset_t *p = &PRE[st.pad];
-        float top = p->a < W_SOFT ? (float)PADS[p->a].base + 24.0f : 86.0f;
+        float top = p->a >= S_DREAM ? (float)SYNB[p->a - S_DREAM] + 24.0f : 86.0f;
         if (p->up > 0) top -= (float)p->up;                 /* the higher side too */
         while ((float)(note + 12 * st.oct) > top) note -= 12;     /* too far up: thin, and dear to compute */
         for (int side = 0; side < 2; side++) {
@@ -286,12 +357,32 @@ static void chord_on(int32_t key)            /* degree | type << 8; < 0 = releas
             v->on = v->gate = 1;
             v->pad = side ? p->b : p->a;
             float det = (side ? 1.0f : -1.0f) * (0.02f + 0.0012f * st.motion) * p->wide;
-            float base = v->pad < W_SOFT ? (float)PADS[v->pad].base : WBASE;
             int32_t at = note + 12 * st.oct + (side ? p->up : 0);
-            v->inc = fm_exp2f(((float)at - base + det) / 12.0f);
+            v->inc = fm_exp2f(((float)at - WBASE + det) / 12.0f);
+            if (v->pad >= S_DREAM) {                 /* a computed source: the table that has no harmonic above the Nyquist */
+                float f0 = v->inc * (22050.0f / (float)WLEN);
+                int mi = f0 < 250.0f ? 0 : f0 < 610.0f ? 1 : 2, sy = v->pad - S_DREAM;
+                v->tab = synpool + syn_off[sy][mi];
+                v->tl = (float)(SYN_CL[mi] * SYNM[sy]); v->mk = SYN_CL[mi] * SYNM[sy] - 1u;
+                v->tsc = (float)SYN_CL[mi] / (float)WLEN;
+                v->gain_syn = syn_g[v->pad - S_DREAM];
+                v->ng = syn_ng[v->pad - S_DREAM];
+                v->uni = 1;
+                v->uni_r = SYNU[v->pad - S_DREAM];
+                v->wander = SYNW[v->pad - S_DREAM];
+                v->drate = (0.15f + 0.45f * (float)((lcg = lcg * 1664525u + 1013904223u) >> 24) / 256.0f) / 22050.0f;
+                v->dph = (float)((lcg = lcg * 1664525u + 1013904223u) >> 8) / 16777216.0f;
+                v->d1 = v->d2 = 1.0f;
+                v->frac = (float)((lcg = lcg * 1664525u + 1013904223u) >> 8) * (1.0f / 16777216.0f) * v->tl;    /* its own starting phase */
+                v->frac2 = (float)((lcg = lcg * 1664525u + 1013904223u) >> 8) * (1.0f / 16777216.0f) * v->tl;
+            } else {
+                v->tab = waves[v->pad];
+                v->tl = (float)WLEN; v->mk = WLEN - 1u; v->tsc = 1.0f;
+                v->d1 = v->d2 = 1.0f; v->drate = 0.0f;
+            }
             v->att = p->att;
             v->rel = p->rel;
-            v->gain = p->gain;
+            v->gain = p->gain * (v->pad >= S_DREAM ? v->gain_syn : 1.0f);
             /* two different sounds (or octaves) sit closer to the middle, or the pad leans to one side */
             float near = p->a == p->b && !p->up ? 0.25f : 0.7f;
             v->l = side ? near : 1.0f;
@@ -792,6 +883,17 @@ static void engine_frame(float *outl, float *outr)
         pl += s * v->l;
         pr += s * v->r;
     }
+#ifndef SYN_SAT
+#define SYN_SAT 1
+#endif
+#if SYN_SAT                                  /* a soft saturation: the odd harmonics a warm analogue stage adds, more on the loud chords */
+    {
+        float x = pl * 2.0f, y = pr * 2.0f;
+        x = fm_clampf(x, -3.0f, 3.0f); y = fm_clampf(y, -3.0f, 3.0f);
+        pl = x * (27.0f + x * x) / (27.0f + 9.0f * x * x) * 0.63f;
+        pr = y * (27.0f + y * y) / (27.0f + 9.0f * y * y) * 0.63f;
+    }
+#endif
     static float fl, fr;
     float k = fm_clampf((0.08f + 0.0092f * (float)st.color) * p->tone * tone_mul, 0.02f, 1.0f);
     if (sweep > 0.0f) {                      /* SWEEP: closes and opens again over four bars */

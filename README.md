@@ -8,10 +8,10 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 
 ## Idea
 
-- **Pads:** one-finger chords played from samples, sequenced.
+- **Pads:** one-finger chords, synthesised (wavetables from measured harmonics), sequenced.
 - **Rhythm:** sliceable breaks, with the drums well in front of the pads.
 - **Space:** long reverb and freeze.
-- **Grain:** 22.05 kHz mono ADPCM samples.
+- **Grain:** 22.05 kHz mono ADPCM breaks and one-shots; the pads carry a little noise of the same kind.
 
 ## Controls
 

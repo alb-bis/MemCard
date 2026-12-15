@@ -1,5 +1,5 @@
 """MemCard audio sketch (on the computer, not on the FM-1). Usage: python3 sketch/demo.py -> build/demo.wav
-Needs ffmpeg, numpy, scipy."""
+Needs ffmpeg, numpy, scipy, and the pad samples (not in the repository: put Dream_Pad_01, Cream_Pad_01 and CFVA_Single_Note_B_03 in samples/pads/)."""
 import numpy as np,subprocess
 from scipy.signal import butter,sosfilt,fftconvolve
 from scipy.io import wavfile

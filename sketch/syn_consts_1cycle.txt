@@ -1,0 +1,8 @@
+/* Pad harmonics, 1 cycle(s) per table for all five sources (DREAM CREAM AIR GLASS CFVA).
+ * Made by sketch/gen_syn.py 1,1,1,1,1 from the five pad samples. To use one: replace the SYNM, SYNO, SYNH,
+ * SYNR block in app/engine.h with its lines (SYNN is not used) and set SYN_POOL to (sum of SYNM) * 704. */
+static const uint8_t SYNM[5] = {1,1,1,1,1};   /* cycles in each table */
+static const uint16_t SYNO[6] = {0,44,88,132,176,220};   /* where each source's harmonics start in SYNH */
+static const uint8_t SYNH[220] = {255,74,46,41,31,25,24,19,18,17,14,14,13,11,11,27,15,9,15,28,17,16,21,11,5,5,5,4,14,24,22,10,3,3,3,6,8,7,3,5,14,16,12,3,255,113,170,129,174,181,126,116,50,35,26,23,14,11,8,8,6,5,4,4,4,3,2,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,255,159,139,40,21,146,78,146,164,30,98,69,34,35,35,72,32,83,69,82,84,63,126,106,66,39,80,25,43,42,26,54,29,44,18,0,0,0,0,0,0,0,0,0,255,78,48,56,22,11,12,22,36,12,5,4,7,11,12,5,4,3,2,5,6,3,2,5,2,1,2,2,1,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,198,211,120,255,92,23,15,8,28,25,19,8,10,20,16,6,3,6,6,8,7,9,13,9,13,11,9,8,8,9,13,11,9,8,6,4,4,4,5,4,4,4,4,3};
+/* per source: share of noise (0..1 of the power), loudness (rms in int16 units) */
+static const float SYNR[5] = {8457.8f, 6098.3f, 6514.1f, 8785.1f, 4265.8f};

@@ -535,11 +535,11 @@ static void draw_pad_wave(void)              /* the pad sample, with the playhea
     for (int i = 0; i < NVOICES; i++)
         if (vo[i].on && vo[i].gate && (!v || vo[i].inc < v->inc)) v = &vo[i];
     const preset_t *p = &PRE[st.pad];
-    uint32_t src = p->a < W_SOFT ? p->a : p->b;          /* the sampled side, if there is one */
-    const uint8_t *env = src < W_SOFT ? PADS[src].env : 0;
-    int32_t head = v && v->pad < W_SOFT ? (int32_t)(v->ad.pos * 224u / PADS[v->pad].len) : -100;
+    uint32_t src = p->a >= S_DREAM ? p->a : p->b;         /* the computed side, if there is one: its cycle is drawn */
+    const int16_t *tab = src >= S_DREAM ? synpool + syn_off[src - S_DREAM][1] : 0;
+    int32_t head = v && v->tab ? (int32_t)(v->frac * 224.0f / (float)WLEN) : -100;
     for (int x = 0; x < 224; x++) {
-        int32_t h = 1 + (env ? env[x] : 6), d = x - head;
+        int32_t h = 1 + (tab ? (int32_t)fm_fabsf((float)tab[x * WLEN / 224] * (13.0f / 30000.0f)) : 6), d = x - head;
         cv_rect(8 + x, 16 - h, 1, 2 * h, d >= -7 && d < 7 ? HI : SOFT);
     }
     char t[24] = "";
