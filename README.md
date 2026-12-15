@@ -1,6 +1,6 @@
 # MemCard
 
-Version **0.9.2** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+Version **0.9.3** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 

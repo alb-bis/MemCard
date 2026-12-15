@@ -120,8 +120,8 @@ static struct saved {
     uint32_t magic;
     scene_t scene[NALL];
     keyset_t kset[16];
-    int8_t loop_slice[NLOOP], loop_shot[NLOOP];
-    int16_t loop_chord[NLOOP];
+    int8_t loop_slice[32], loop_shot[32];    /* the first two bars; the rest are at the end, from 0.9.3 */
+    int16_t loop_chord[32];
     uint32_t loop_n, fx_lat[2];
     uint8_t fx_am[2][NAM], eq[2][NEQ], djf[2];
     uint8_t scn, pad, brk_vol, pad_vol, color, motion, vary;
@@ -130,6 +130,10 @@ static struct saved {
     uint8_t bass_sel[NALL], bass_vol;        /* added in 0.9.1: the same */
     uint32_t x_lat[NT - 2];                  /* added in 0.9.2: bass and one-shot channels */
     uint8_t x_am[NT - 2][NAM], x_eq[NT - 2][NEQ], x_djf[NT - 2];
+    int8_t bass_oct;                         /* added after 0.9.2: an older save stops before it */
+    uint8_t loop_bars, loop_org;             /* the loop: its length in bars and its start (mod 256 sixteenths) */
+    int8_t xl_slice[NLOOP - 32], xl_shot[NLOOP - 32];
+    int16_t xl_chord[NLOOP - 32];
 } sv;
 _Static_assert(sizeof(struct saved) <= PLAT_STORE_MAX, "the saved state must fit one object");
 
@@ -142,8 +146,10 @@ static void state_save(void)
     memcpy(sv.scene, scene, sizeof scene);
     memcpy(sv.kset, kset, sizeof kset);
     for (int i = 0; i < NLOOP; i++) {
-        sv.loop_slice[i] = loop[i].slice; sv.loop_shot[i] = loop[i].shot; sv.loop_chord[i] = loop[i].chord;
+        if (i < 32) { sv.loop_slice[i] = loop[i].slice; sv.loop_shot[i] = loop[i].shot; sv.loop_chord[i] = loop[i].chord; }
+        else { sv.xl_slice[i - 32] = loop[i].slice; sv.xl_shot[i - 32] = loop[i].shot; sv.xl_chord[i - 32] = loop[i].chord; }
     }
+    sv.loop_bars = loop_bars; sv.loop_org = (uint8_t)(loop_org & 255);
     sv.loop_n = loop_n;
     for (int i = 0; i < NT; i++) {
         uint32_t *lat = i < 2 ? &sv.fx_lat[i] : &sv.x_lat[i - 2];
@@ -158,6 +164,7 @@ static void state_save(void)
     for (int i = 0; i < NSHAPE; i++) sv.shape[i] = shape[i];
     for (uint32_t i = 0; i < NALL; i++) sv.bass_sel[i] = bass_sel[i];
     sv.bass_vol = bass_vol;
+    sv.bass_oct = bass_oct;
     app_say(plat_store_save(OBJ_SETTINGS, &sv, sizeof sv) ? "SAVE FAILED" : "SAVED", "");
 }
 
@@ -166,7 +173,8 @@ static void state_load(void)                 /* nothing saved (or another layout
     int n = plat_store_load(OBJ_SETTINGS, &sv, sizeof sv);
     int v8 = (int)__builtin_offsetof(struct saved, shape), v9 = (int)__builtin_offsetof(struct saved, bass_sel);
     int v91 = (int)__builtin_offsetof(struct saved, x_lat);
-    if ((n != (int)sizeof sv && n != v8 && n != v9 && n != v91) || sv.magic != SAVE_MAGIC) return;
+    int v92 = (int)((__builtin_offsetof(struct saved, bass_oct) + 3u) & ~3u);     /* 0.9.2's size */
+    if ((n != (int)sizeof sv && n != v8 && n != v9 && n != v91 && n != v92) || sv.magic != SAVE_MAGIC) return;
     if (n >= v91) {
         for (uint32_t i = 0; i < NALL; i++) bass_sel[i] = sv.bass_sel[i];
         bass_vol = sv.bass_vol;
@@ -175,11 +183,19 @@ static void state_load(void)                 /* nothing saved (or another layout
         for (int i = 0; i < NSHAPE; i++) shape[i] = sv.shape[i];
     memcpy(scene, sv.scene, sizeof scene);
     memcpy(kset, sv.kset, sizeof kset);
+    int xl = n == (int)sizeof sv;            /* an older save has two bars of loop */
     for (int i = 0; i < NLOOP; i++) {
-        loop[i].slice = sv.loop_slice[i]; loop[i].shot = sv.loop_shot[i]; loop[i].chord = sv.loop_chord[i];
+        int in2 = i < 32;
+        loop[i].slice = in2 ? sv.loop_slice[i] : xl ? sv.xl_slice[i - 32] : -1;
+        loop[i].shot = in2 ? sv.loop_shot[i] : xl ? sv.xl_shot[i - 32] : -1;
+        loop[i].chord = in2 ? sv.loop_chord[i] : xl ? sv.xl_chord[i - 32] : -1;
     }
+    loop_bars = xl && (sv.loop_bars == 2 || sv.loop_bars == 4 || sv.loop_bars == 8 || sv.loop_bars == 16) ? sv.loop_bars : 2;
+    loop_org = xl ? sv.loop_org : 0;
+    if (xl && !sv.loop_n) loop_bars = 16;
     loop_n = sv.loop_n;
-    int full = n == (int)sizeof sv;
+    int full = n == (int)sizeof sv || n == v92;
+    bass_oct = n == (int)sizeof sv ? (int8_t)clamp(sv.bass_oct, -1, 1) : 0;
     for (int i = 0; i < (full ? NT : 2); i++) {
         const uint8_t *am = i < 2 ? sv.fx_am[i] : sv.x_am[i - 2], *q = i < 2 ? sv.eq[i] : sv.x_eq[i - 2];
         ui.fx_lat[i] = i < 2 ? sv.fx_lat[i] : sv.x_lat[i - 2];
@@ -298,22 +314,23 @@ static void input(void)
         app_say("VARIATION", t);
     }
     int oct = (down >> B_OCTUP & 1u) - (down >> B_OCTDN & 1u);
-    if (oct) {
+    if (oct && ui.page == PG_BASS) {         /* in BASS the octave keys move the bass */
+        bass_oct = (int8_t)clamp(bass_oct + oct, -1, 1);
+        app_say("BASS OCTAVE", bass_oct > 0 ? "+1" : bass_oct < 0 ? "-1" : "0");
+    } else if (oct) {
         st.oct = (int8_t)clamp(st.oct + oct, -1, 1);
         cur_chord = -1;                                  /* what is sounding moves too */
-        app_say("OCTAVE", st.oct > 0 ? "+1" : st.oct < 0 ? "-1" : "0");
+        app_say("PAD OCTAVE", st.oct > 0 ? "+1" : st.oct < 0 ? "-1" : "0");
     }
-    if ((down & 1u << B_REC) && ui.page != PG_SEQ) {     /* REC: the loop on / off. SEL + REC undoes, then empties */
+    if ((down & 1u << B_REC) && ui.page != PG_SEQ) {     /* REC: the loop on / off. SEL + REC: its length, 2 / 4 / 8 / 16 bars */
         if (btn >> B_SEL & 1u) {
-            st.rec = rec_arm = 0;
-            if (undo_ok) {
-                for (int i = 0; i < NLOOP; i++) loop[i] = undo_loop[i];
-                loop_n = undo_n;
-                undo_ok = 0;
-                app_say("TAKE UNDONE", "");
-            } else {
-                loop_clear();
-                app_say("LOOP CLEARED", "");
+            if (st.rec || rec_arm) app_say("STOP FIRST", "");
+            else {
+                loop_bars = (uint8_t)(loop_bars >= 16 ? 2 : loop_bars * 2);
+                char t[12] = "";
+                num(t, loop_bars);
+                cat(t, " BARS");
+                app_say("LOOP", t);
             }
         } else if (st.rec || rec_arm) {
             st.rec = rec_arm = 0;
@@ -325,7 +342,18 @@ static void input(void)
             ui.msg_until = 0;
         }
     }
-    if (down & 1u << B_ARP) {                /* HOLD: a chord stays on after its key */
+    if ((down & 1u << B_ARP) && (btn >> B_SEL & 1u)) {     /* SEL + HOLD: undo the last take, then empty the loop */
+        st.rec = rec_arm = 0;
+        if (undo_ok) {
+            for (int i = 0; i < NLOOP; i++) loop[i] = undo_loop[i];
+            loop_n = undo_n;
+            undo_ok = 0;
+            app_say("TAKE UNDONE", "");
+        } else {
+            loop_clear();
+            app_say("LOOP CLEARED", "");
+        }
+    } else if (down & 1u << B_ARP) {         /* HOLD: a chord stays on after its key */
         ui.hold = !ui.hold;
         if (!ui.hold) st.audition = -1;
         app_say(ui.hold ? "HOLD ON" : "HOLD OFF", "");
@@ -490,8 +518,9 @@ static void input(void)
     if (ui.page == PG_LFO) lit |= 1u << B_LFO;
     if (st.rec || (rec_arm && plat_ms() % 300u < 150u)) lit |= 1u << B_REC;
     if (ui.hold) lit |= 1u << B_ARP;
-    if (st.oct < 0) lit |= 1u << B_OCTDN;
-    if (st.oct > 0) lit |= 1u << B_OCTUP;
+    int8_t oct_lit = ui.page == PG_BASS ? bass_oct : st.oct;       /* the octave keys show the page's own */
+    if (oct_lit < 0) lit |= 1u << B_OCTDN;
+    if (oct_lit > 0) lit |= 1u << B_OCTUP;
     if (ui.page == PG_BREAK && st.playing) klit |= 1u << WK[brk_key];     /* the break runs along the keys */
     if (ui.page == PG_SEQ) { lit |= 1u << B_SEQ; klit |= 1u << BK[ui.cursor]; }
     if (ui.page == PG_FX) klit = fx_shown() | (fx_shown() ? 1u << FX_CLEAR : 0u);
@@ -527,6 +556,7 @@ static void draw_break_wave(void)            /* the 16 slices */
         int32_t h = 1 + m * 13 / 32768;
         cv_rect(8 + x, 16 - h, 1, 2 * h, x / 14 == now ? C_BLACK : SOFT);
     }
+    ps_text(8, 29, &FONT_XS, brk_name(st.scn), SOFT);     /* the break, as the pad's name is on its page */
 }
 
 static void draw_pad_wave(void)              /* the pad sample, with the playhead of the lowest sounding note */
@@ -547,6 +577,8 @@ static void draw_pad_wave(void)              /* the pad sample, with the playhea
     if (ui.page == PG_LFO) cat(t, "LFO: ");
     cat(t, PRE[st.pad].name);
     ps_text(8, 29, &FONT_XS, t, t[3] == ':' ? HI : SOFT);
+    if (ui.page == PG_PAD)                   /* the chord type of the white keys, which used to be at the top */
+        ps_text(8 + ps_w(&FONT_XS, t) + 10, 29, &FONT_XS, CHTYPE[scene[st.scn].ltype].name, HI);
 }
 
 static void draw_bass(void)                  /* the line's two bars, note by note; line 0 is the break's own shape */
@@ -582,9 +614,7 @@ static void draw_bass(void)                  /* the line's two bars, note by not
             }
         }
     }
-    char t[20] = "BASS: ";
-    cat(t, BASSN[line]);
-    ps_text(8, 29, &FONT_XS, t, HI);
+    ps_text(8, 29, &FONT_XS, BASSN[line], SOFT);
 }
 
 static void draw_bottom(void)
@@ -731,7 +761,7 @@ static void draw_body(void)
     center(0, 6, 240, &FONT_XS, st.seq_on ? "SEQUENCE ON  (SEQ: STOP)" : "SEQ AGAIN: START", SOFT);
     center(0, 22, 240, &FONT_XS, "BLACK KEYS 1-4: PICK STEP", SOFT);
     center(0, 114, 240, &FONT_XS, "WHITE KEYS: CHORD", SOFT);
-    center(0, 128, 240, &FONT_XS, "SELECT: TYPE   REC: CLEAR", SOFT);
+    center(0, 128, 240, &FONT_XS, "SELECT: TYPE   SEL+HOLD: CLEAR", SOFT);
     draw_menu();
     cv_blit(0, 24);
 }
@@ -816,7 +846,7 @@ static const struct help_row { const char *key, *text; } HELP[NHELP][6] = {
     {{"ENV", "PAD SHAPE"}, {"LFO", "PAD MOVEMENT"}, {"FX", "EFFECTS"}, {"EDIT", "EQUALIZER"},
      {"REC", "RECORD A LOOP"}, {"OCT -+", "OCTAVE"}},
     {{"SEL+K1", "BREAK FILTER"}, {"SEL+K2", "PAD FILTER"}, {"SEL+K3", "COLOR"}, {"SEL+K4", "MOTION"},
-     {"SEL+BLK", "MORE VOICES"}, {"SEL+REC", "UNDO / CLEAR"}},
+     {"SEL+BLK", "MORE VOICES"}, {"SEL+REC", "LOOP BARS"}},
 };
 
 static void draw_glo(void)
@@ -929,28 +959,41 @@ static void battery(int lv)
     for (int h = 1; h < 3; h++) cv_rect(x + 1 + h * 8, y + 1, 1, 6, RGB(10, 6, 24));
 }
 
+static void draw_loopbar(void)               /* under the header: the loop's bars; the one playing fills, the last one blinks */
+{
+    int n = loop_bars, armed = rec_arm && !st.rec;
+    if (!(st.rec || armed || loop_n)) return;
+    int32_t pos = st.playing ? loop_pos() : 0, bar = pos / 16, in = (pos % 16) * 16 + (int32_t)((uint32_t)song >> 28);   /* 0..255 */
+    uint16_t on = st.rec ? RGB(255, 70, 70) : armed ? RGB(255, 170, 60) : HI, off = RGB(48, 40, 64);
+    int32_t gap = 2, w = (232 - (n - 1) * gap) / n;
+    int last = bar == n - 1 && st.playing;
+    for (int b = 0; b < n; b++) {
+        int32_t x = 4 + b * (w + gap), fill = armed || !st.playing ? 0 : b < bar ? w : b == bar ? w * in / 256 : 0;
+        cv_rect(x, 21, w, 3, off);
+        if (fill) cv_rect(x, 21, fill, 3, last && b == bar && (in >> 6 & 1) ? RGB(255, 255, 255) : on);
+    }
+}
+
 static void draw(void)
 {
     theme();
-    char t[16], head[24] = "";
+    char head[24] = "";
     if (ui.page == PG_FX) { draw_fx(); return; }
     if (ui.page == PG_GLO) { draw_glo(); return; }
     if (ui.page == PG_EQ) { draw_eq(); return; }
-    if (ui.page == PG_PAD || ((ui.page == PG_ENV || ui.page == PG_LFO) && ui.home == PG_PAD))  /* the chord type */
-        if (ui.hold && st.audition >= 0) chord_name(head, st.audition & 255, st.audition >> 8);
-        else cat(head, CHTYPE[scene[st.scn].ltype].name);
-    else {
-        cat(head, brk_name(st.scn));
-    }
+    /* top left: what the page is for (BREAK, PAD or BASS; the sequence, SEQ). The preset is at the bottom left. While a chord
+     * is held with HOLD, its name takes the place */
+    int pad_page = ui.page == PG_PAD || ui.page == PG_ENV || ui.page == PG_LFO;
+    cat(head, ui.page == PG_SEQ ? "SEQ" : pad_page ? "PAD" : ui.home == PG_BASS ? "BASS" : ui.home == PG_PAD ? "PAD" : "BREAK");
+    if (ui.page == PG_PAD && ui.hold && st.audition >= 0) { head[0] = 0; chord_name(head, st.audition & 255, st.audition >> 8); }
     cv_begin(240, 24, C_BLACK);
     int msg = plat_ms() < ui.msg_until;
     char count[8] = "REC  4";
     if (rec_arm) { count[5] = (char)('4' - ((uint32_t)(song >> 34) & 3u)); msg = 1; }
     const char *left = rec_arm ? count : msg ? ui.msg : head;
-    int wide = ps_w(&FONT_S, left) > 66 || (!msg && ui.home != PG_PAD);   /* the planets all in one size */     /* room for the beats: a long name goes small, a long message covers them */
-    int lx = msg || rec_arm ? 8 : 40 - ps_w(wide ? &FONT_XS : &FONT_S, left) / 2;   /* the name: centred */
-    ps_text(lx < 4 ? 4 : lx, wide ? 7 : 4, wide ? &FONT_XS : &FONT_S, left, msg ? HI : INK);
+    ps_text(8, msg || rec_arm ? 7 : 8, &FONT_XS, left, msg ? HI : INK);   /* the page's name: small, level with the gems */
     if (rec_arm || !msg || ps_w(&FONT_XS, left) <= 68) draw_beats();
+    draw_loopbar();
     battery(plat_battery());
     if (st.rec || loop_n)                    /* a dot by the battery: red recording, dim when there is a loop */
         cv_rect(230, 2, 5, 5, st.rec ? RGB(240, 60, 70) : SOFT);

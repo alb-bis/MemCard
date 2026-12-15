@@ -72,8 +72,12 @@ typedef struct { uint8_t len; int8_t pitch; uint8_t mode, decay; } keyset_t;
 static keyset_t kset[16];
 static uint64_t song;                    /* in sixteenths, 32.32 (no doubles on the FM-1) */
 
-/* ---- the recorded loop: two bars of sixteenths, played over the break while the transport runs ---- */
-#define NLOOP 32
+/* ---- the recorded loop: 2, 4, 8 or 16 bars of sixteenths (SEL + REC), played over the break while the transport runs ---- */
+#define NLOOP 256                                /* the longest: 16 bars */
+static volatile uint8_t loop_bars = 16;          /* the length in use; the loop starts where the take began (loop_org) */
+static volatile int32_t loop_org;
+#define LOOPLEN ((int32_t)loop_bars * 16)
+static int32_t loop_pos(void) { int32_t p = ((int32_t)(uint32_t)(song >> 32) - loop_org) % LOOPLEN; return p < 0 ? p + LOOPLEN : p; }
 static struct { int8_t slice, shot; int16_t chord; } loop[NLOOP];
 static volatile uint32_t loop_n;         /* events written since the last clear: 0 = empty */
 static int32_t loop_at = -1, loop_skip = -1;
@@ -529,6 +533,7 @@ static float fill_read(float spb, uint32_t step, float x, uint32_t n16, float sr
 static int32_t cur_chord = -1;
 #define NBASSL 5
 static volatile uint8_t bass_sel[NALL], bass_vol = 70;
+static volatile int8_t bass_oct;             /* -1..1, OCT - / + on the BASS page */
 /* sixteenth, semitones over the root (99: the chord's third), length in sixteenths */
 typedef struct { uint8_t at; int8_t iv; uint8_t len; } bnote_t;
 static const bnote_t BLINE[NBREAKS][NBASSL - 1][9] = {
@@ -571,7 +576,7 @@ static float bass_frame(float spb)
     static int32_t left, seen = -1, deg, type;
     if (cur_chord >= 0) deg = cur_chord & 255, type = cur_chord >> 8 & 255;    /* the last chord stays */
     uint32_t line = bass_sel[st.scn] % NBASSL;
-    int32_t root = 26 + (scale_note(deg) - 26) % 12;                            /* D1 .. Db2 */
+    int32_t root = 26 + (scale_note(deg) - 26) % 12 + 12 * bass_oct;             /* D1 .. Db2, an octave either way */
     if (!st.playing) { seen = -1; left = 0; target = 0.0f; }
     else if (!line) {
         int32_t at = (int32_t)(uint32_t)(song >> 32);
@@ -755,6 +760,7 @@ static void rec_frame(void)
         for (int i = 0; i < NLOOP; i++) undo_loop[i] = loop[i];
         undo_n = loop_n;
         undo_ok = 1;
+        if (!loop_n) loop_org = (int32_t)(bar * 16);     /* an empty loop begins where this take does */
         rec_arm = 0;
         st.rec = 1;
     }
@@ -764,10 +770,10 @@ static void rec_frame(void)
  * to the nearest sixteenth; chords and slices to the one they are held in. */
 static void loop_frame(void)
 {
-    uint32_t i = (uint32_t)(song >> 32) % NLOOP;
+    uint32_t i = (uint32_t)loop_pos();
     if (st.shot >= 0 && st.rec && shot_voice(st.shot) < 0) {   /* a press that stops is not recorded */
         uint32_t near = i;
-        if ((uint32_t)song >= 0x80000000u) { near = (i + 1u) % NLOOP; loop_skip = (int32_t)near; }
+        if ((uint32_t)song >= 0x80000000u) { near = (i + 1u) % (uint32_t)LOOPLEN; loop_skip = (int32_t)near; }
         loop[near].shot = st.shot;
         loop_n++;
     }
@@ -825,13 +831,13 @@ static float intro_frame(void)
 /* one stereo frame at 22050 Hz */
 static void engine_frame(float *outl, float *outr)
 {
-    if (st.restart) { st.restart = 0; song = 0; cur_chord = -1; brk_off = 0; resume_from = -1; was_slice = -1; loop_at = loop_skip = -1; fill_on = fill_req = 0; }
+    if (st.restart) { st.restart = 0; song = 0; loop_org = 0; cur_chord = -1; brk_off = 0; resume_from = -1; was_slice = -1; loop_at = loop_skip = -1; fill_on = fill_req = 0; }
     if (st.playing) { rec_frame(); loop_frame(); }
     brk_decode(8u);
     float spb = SR * 15.0f / st.bpm;               /* samples per sixteenth */
 
     int32_t want = st.audition, tag = want;        /* the chord that should sound */
-    if (want < 0 && st.playing) tag = want = loop[(uint32_t)(song >> 32) % NLOOP].chord;
+    if (want < 0 && st.playing) tag = want = loop[loop_pos()].chord;
     if (want < 0 && st.playing && st.seq_on) {
         const scene_t *sc = &scene[st.scn];
         int32_t step = (int32_t)(uint32_t)(song >> 37) % NSTEPS;      /* each step: 2 bars */
