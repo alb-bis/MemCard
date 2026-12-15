@@ -322,6 +322,10 @@ static float v_read(voice_t *v)
 
 /* D minor. The chord types are fixed shapes on the key's note */
 static const int8_t SCALE[7] = {0, 2, 3, 5, 7, 8, 10};
+/* a chord's key: degree | type << 8; bits 5 and 6 of the type: sharp, flat (a semitone up or down) */
+#define CH_SHARP (32 << 8)
+#define CH_FLAT (64 << 8)
+static int32_t ch_acc(int32_t key) { return key & CH_SHARP ? 1 : key & CH_FLAT ? -1 : 0; }
 static int32_t scale_note(int32_t deg) { return 50 + 12 * (deg / 7) + SCALE[deg % 7]; }
 
 static const struct { const char *name; uint8_t n; int8_t iv[5]; } CHTYPE[NCHTYPES] = {
@@ -341,9 +345,9 @@ static void chord_on(int32_t key)            /* degree | type << 8; < 0 = releas
     for (int i = 0; i < NVOICES; i++)        /* a new chord: the old tails leave in a third of a second (the reverb
                                               * keeps them sounding), or twenty voices pile up */
         if (vo[i].on && vo[i].rel < 0.0006f) vo[i].rel = 0.0006f;
-    int32_t deg = key & 255, type = (key >> 8) & 255;
+    int32_t deg = key & 255, type = (key >> 8) & 31, acc = ch_acc(key);
     for (int n = 0; n < CHTYPE[type].n; n++) {
-        int32_t note = scale_note(deg) + CHTYPE[type].iv[n];
+        int32_t note = scale_note(deg) + acc + CHTYPE[type].iv[n];
         if (n == 0 && note < 57) note += 12;
         const preset_t *p = &PRE[st.pad];
         float top = p->a >= S_DREAM ? (float)SYNB[p->a - S_DREAM] + 24.0f : 86.0f;
@@ -574,9 +578,10 @@ static float bass_frame(float spb)
     static const uint32_t KICKS[NBREAKS] = {0x01010001u, 0x10410041u, 0x0405u, 0x0C05u, 0x15551555u};
     static float env, target, ph, inc = 0.0017f, to = 0.0017f;
     static int32_t left, seen = -1, deg, type;
-    if (cur_chord >= 0) deg = cur_chord & 255, type = cur_chord >> 8 & 255;    /* the last chord stays */
+    static int32_t bacc;
+    if (cur_chord >= 0) deg = cur_chord & 255, type = cur_chord >> 8 & 31, bacc = ch_acc(cur_chord);    /* the last chord stays */
     uint32_t line = bass_sel[st.scn] % NBASSL;
-    int32_t root = 26 + (scale_note(deg) - 26) % 12 + 12 * bass_oct;             /* D1 .. Db2, an octave either way */
+    int32_t root = 26 + (scale_note(deg) + bacc - 26) % 12 + 12 * bass_oct;             /* D1 .. Db2, an octave either way */
     if (!st.playing) { seen = -1; left = 0; target = 0.0f; }
     else if (!line) {
         int32_t at = (int32_t)(uint32_t)(song >> 32);

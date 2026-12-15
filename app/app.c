@@ -88,12 +88,18 @@ static void knob(int32_t d, volatile uint8_t *v, const char *name)
 
 static void cat(char *t, const char *s) { while (*t) t++; while ((*t++ = *s++)) {} }
 
+static int8_t acc;                         /* SEL + OCT: 1 sharp, -1 flat, 0 natural, for the chords played from the white keys */
+static int32_t acc_bits(void) { return acc > 0 ? CH_SHARP : acc < 0 ? CH_FLAT : 0; }
+
 static void chord_name(char *t, int32_t deg, int32_t type)
 {
     t[0] = 0;
     if (deg < 0) { cat(t, "-"); return; }
-    cat(t, ROOTS[deg % 7]);
-    cat(t, CHTYPE[type].name);
+    int32_t ac = type & 32 ? 1 : type & 64 ? -1 : 0;      /* altered: named by the note it lands on */
+    static const char *const SH[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    static const char *const FL[12] = {"C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"};
+    cat(t, ac ? (ac > 0 ? SH : FL)[(scale_note(deg) + ac) % 12] : ROOTS[deg % 7]);
+    cat(t, CHTYPE[type & 31].name);
 }
 
 static void say_chord(int32_t deg, int32_t type)
@@ -314,7 +320,10 @@ static void input(void)
         app_say("VARIATION", t);
     }
     int oct = (down >> B_OCTUP & 1u) - (down >> B_OCTDN & 1u);
-    if (oct && ui.page == PG_BASS) {         /* in BASS the octave keys move the bass */
+    if (oct && (btn >> B_SEL & 1u) && ui.page != PG_SEQ) {    /* SEL + OCT: the chords a semitone up (+) or down (-); again: natural */
+        acc = (int8_t)(oct > 0 ? (acc > 0 ? 0 : 1) : (acc < 0 ? 0 : -1));
+        app_say(acc > 0 ? "SHARP #" : acc < 0 ? "FLAT b" : "NATURAL", "");
+    } else if (oct && ui.page == PG_BASS) {         /* in BASS the octave keys move the bass */
         bass_oct = (int8_t)clamp(bass_oct + oct, -1, 1);
         app_say("BASS OCTAVE", bass_oct > 0 ? "+1" : bass_oct < 0 ? "-1" : "0");
     } else if (oct) {
@@ -412,11 +421,12 @@ static void input(void)
                 else {
                     int32_t type = sc->ltype, deg = k + 2;   /* the first white key is F: each plays its own note */
                     if (ui.page == PG_SEQ) { sc->prog[ui.cursor] = (int8_t)deg; sc->type[ui.cursor] = (uint8_t)type; }
-                    if (ui.hold && st.audition == (deg | type << 8) && ui.page != PG_SEQ)
+                    int32_t key = deg | type << 8 | (ui.page == PG_SEQ ? 0 : acc_bits());
+                    if (ui.hold && st.audition == key && ui.page != PG_SEQ)
                         st.audition = -1;                    /* the held chord's own key lets it go */
                     else {
-                        st.audition = deg | type << 8;
-                        say_chord(deg, type);
+                        st.audition = key;
+                        say_chord(deg, type | (key >> 8 & 96));
                     }
                 }
             } else if (!(keys & bit) && (ui.keys & bit)) {
@@ -455,7 +465,7 @@ static void input(void)
             t = (t + NCHTYPES) % NCHTYPES;
             sc->ltype = (uint8_t)t;
             if (step) sc->type[ui.cursor] = (uint8_t)t;
-            if (st.audition >= 0) st.audition = (st.audition & 255) | t << 8;
+            if (st.audition >= 0) st.audition = (st.audition & (255 | CH_SHARP | CH_FLAT)) | t << 8;
             menu_open(MN_TYPE, (uint32_t)t);
         }
     }
@@ -579,6 +589,7 @@ static void draw_pad_wave(void)              /* the pad sample, with the playhea
     ps_text(8, 29, &FONT_XS, t, t[3] == ':' ? HI : SOFT);
     if (ui.page == PG_PAD)                   /* the chord type of the white keys, which used to be at the top */
         ps_text(8 + ps_w(&FONT_XS, t) + 10, 29, &FONT_XS, CHTYPE[scene[st.scn].ltype].name, HI);
+    if (acc) ps_text(8 + ps_w(&FONT_XS, t) + 14 + ps_w(&FONT_XS, CHTYPE[scene[st.scn].ltype].name), 29, &FONT_XS, acc > 0 ? "#" : "b", HI);
 }
 
 static void draw_bass(void)                  /* the line's two bars, note by note; line 0 is the break's own shape */
