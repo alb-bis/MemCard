@@ -29,7 +29,7 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | BASS | A synthesised bass while playing: PRESETS picks one of five lines of the break (STRAIGHT hits with the kick; DEEP, SYNCO, ROLL, BOUNCE follow the chord), K2 its volume, white keys its chords |
 | Fills | BREAK or BASS: SELECT asks for one of five one-bar fills, played from the next bar on the same break. PRESETS in BREAK while playing: a fill, then the new break at the same tempo |
 | Header | The life bar is the battery (green, yellow, red; blue on USB). Each HOME page has its colour: PAD mint, BASS gold |
-| Screen | The slice sounding is lit in the wave; the card lights on the beat; each break has its own sky; a padlock shows HOLD |
+| Screen | The slice sounding is lit in the wave; the card lights on the beat; each break has its own sky; a padlock shows ARP hold |
 | BREAK and PAD: black keys | Effects and voices (one-shots); SEL + first two: FX 49, FX 53. A second press stops a sound |
 | K1-K4 | Break level, pad level, space, BPM |
 | PAD: white keys | Play the chord of the key's own note (Bb on the B key: D minor) |

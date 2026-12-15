@@ -342,7 +342,7 @@ static void input(void)
             ui.msg_until = 0;
         }
     }
-    if ((down & 1u << B_ARP) && (btn >> B_SEL & 1u)) {     /* SEL + HOLD: undo the last take, then empty the loop */
+    if ((down & 1u << B_ARP) && (btn >> B_SEL & 1u)) {     /* SEL + ARP: undo the last take, then empty the loop */
         st.rec = rec_arm = 0;
         if (undo_ok) {
             for (int i = 0; i < NLOOP; i++) loop[i] = undo_loop[i];
@@ -353,7 +353,7 @@ static void input(void)
             loop_clear();
             app_say("LOOP CLEARED", "");
         }
-    } else if (down & 1u << B_ARP) {         /* HOLD: a chord stays on after its key */
+    } else if (down & 1u << B_ARP) {         /* ARP: a chord stays on after its key */
         ui.hold = !ui.hold;
         if (!ui.hold) st.audition = -1;
         app_say(ui.hold ? "HOLD ON" : "HOLD OFF", "");
@@ -761,7 +761,7 @@ static void draw_body(void)
     center(0, 6, 240, &FONT_XS, st.seq_on ? "SEQUENCE ON  (SEQ: STOP)" : "SEQ AGAIN: START", SOFT);
     center(0, 22, 240, &FONT_XS, "BLACK KEYS 1-4: PICK STEP", SOFT);
     center(0, 114, 240, &FONT_XS, "WHITE KEYS: CHORD", SOFT);
-    center(0, 128, 240, &FONT_XS, "SELECT: TYPE   SEL+HOLD: CLEAR", SOFT);
+    center(0, 128, 240, &FONT_XS, "SELECT: TYPE   SEL+ARP: CLEAR", SOFT);
     draw_menu();
     cv_blit(0, 24);
 }
@@ -841,7 +841,7 @@ static void draw_eq(void)
 static const struct help_row { const char *key, *text; } HELP[NHELP][6] = {
     {{"HOME", "BREAK PAD BASS"}, {"PLAY", "START, STOP"}, {"PRESETS", "PAD, SCENE, BASS"}, {"K1-K4", "VOLUMES, BPM"},
      {"ALGO", "BREAK VARIATION"}, {"SAVE", "KEEP IT ALL"}},
-    {{"WHITE", "CHORDS / SLICES"}, {"SELECT", "CHORD / FILL"}, {"BLACK", "FX AND VOICES"}, {"HOLD+K", "EDIT A SLICE"},
+    {{"WHITE", "CHORDS / SLICES"}, {"SELECT", "CHORD / FILL"}, {"BLACK", "FX AND VOICES"}, {"ARP+K", "EDIT A SLICE"},
      {"SEQ", "STEPS, X2: ON"}, {"ARP", "HOLD CHORDS"}},
     {{"ENV", "PAD SHAPE"}, {"LFO", "PAD MOVEMENT"}, {"FX", "EFFECTS"}, {"EDIT", "EQUALIZER"},
      {"REC", "RECORD A LOOP"}, {"OCT -+", "OCTAVE"}},
@@ -982,7 +982,7 @@ static void draw(void)
     if (ui.page == PG_GLO) { draw_glo(); return; }
     if (ui.page == PG_EQ) { draw_eq(); return; }
     /* top left: what the page is for (BREAK, PAD or BASS; the sequence, SEQ). The preset is at the bottom left. While a chord
-     * is held with HOLD, its name takes the place */
+     * is held with ARP, its name takes the place */
     int pad_page = ui.page == PG_PAD || ui.page == PG_ENV || ui.page == PG_LFO;
     cat(head, ui.page == PG_SEQ ? "SEQ" : pad_page ? "PAD" : ui.home == PG_BASS ? "BASS" : ui.home == PG_PAD ? "PAD" : "BREAK");
     if (ui.page == PG_PAD && ui.hold && st.audition >= 0) { head[0] = 0; chord_name(head, st.audition & 255, st.audition >> 8); }
@@ -997,7 +997,7 @@ static void draw(void)
     battery(plat_battery());
     if (st.rec || loop_n)                    /* a dot by the battery: red recording, dim when there is a loop */
         cv_rect(230, 2, 5, 5, st.rec ? RGB(240, 60, 70) : SOFT);
-    if (ui.hold) {                           /* HOLD: a padlock, gold */
+    if (ui.hold) {                           /* ARP hold: a padlock, gold */
         uint16_t g = RGB(255, 196, 16), d = RGB(150, 108, 10);
         cv_rect(167, 5, 5, 2, g); cv_rect(166, 6, 2, 5, g); cv_rect(171, 6, 2, 5, g);
         cv_rect(164, 10, 11, 9, g); cv_rect(164, 18, 11, 1, d); cv_rect(174, 10, 1, 9, d); cv_rect(169, 13, 2, 3, C_BLACK);
