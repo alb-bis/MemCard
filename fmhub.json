@@ -1,0 +1,13 @@
+{
+  "displayname": "MemCard",
+  "author": "alb-bis",
+  "what": "Dreamy Drum and Bass Synth for the FM-1: PS1-style pads, chopped breaks and synth bass. Layer pads and synthesised keys with ARP, record 16-bar chord loops, add bass lines and FX, and save everything.",
+  "kinds": [
+    "groove",
+    "drums"
+  ],
+  "devices": [
+    "m-vave-fm-1"
+  ],
+  "sounds": "CC0: see samples/CREDITS.md"
+}
