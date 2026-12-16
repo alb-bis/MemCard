@@ -757,7 +757,7 @@ static void draw_bass(void)                  /* the line's two bars, note by not
 {
     uint32_t line = bass_sel[st.scn] % NBASSL, step = (uint32_t)(song >> 32) % 32u;
     {                                        /* each note a wave, tighter the higher; the sounding one runs */
-        static const uint32_t KICKS[NBREAKS] = {0x01010001u, 0x10410041u, 0x04050405u, 0x0C050C05u, 0x15551555u, 0x00010081u};
+        static const uint32_t KICKS[NBREAKS] = {0x01010001u, 0x10410041u, 0x04050405u, 0x0C050C05u, 0x15551555u, 65665u};
         uint32_t scn = st.scn % NBREAKS;
         bnote_t list[32];
         int n = 0;

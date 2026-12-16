@@ -629,7 +629,7 @@ static const bnote_t BLINE[NBREAKS][NBASSL - 1][12] = {
 static float bass_frame(float spb)
 {
     /* where each break has its kick, a bit a sixteenth; a user's break: the quarters */
-    static const uint32_t KICKS[NBREAKS] = {0x01010001u, 0x10410041u, 0x0405u, 0x0C05u, 0x15551555u, 0x00010081u};
+    static const uint32_t KICKS[NBREAKS] = {0x01010001u, 0x10410041u, 0x0405u, 0x0C05u, 0x15551555u, 65665u};
     static float env, target, ph, inc = 0.0017f, to = 0.0017f;
     static int32_t left, seen = -1, deg, type;
     static int32_t bacc;
