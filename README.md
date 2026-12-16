@@ -18,24 +18,24 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | Control | Function |
 | --- | --- |
 | Key lights | BREAK, while playing: the white key of the slice sounding |
-| PRESETS | BREAK: scene. PAD: pad sound (Cloud, Moss, Lagoon, Breeze, Ocean, Mist, Dune, Cascade, Moon, Meadow, Snow, River, Rain, Lumi: a recorded loop of a whole D-minor cloud, played at its own pitch whatever the chord) |
+| PRESETS | BREAK: the break (a menu; while playing it comes in with a fill at the next bar line, at the tempo you have). PAD & KEYS: a pad sound or a Key voice (Felt, Aurora, Halo, Mirage, Lullaby, Grand: single notes, the pads' chords keep their own list), the menu names each "... PAD" or "... KEY" (pads: Cloud, Moss, Lagoon, Breeze, Ocean, Mist, Dune, Cascade, Moon, Meadow, Snow, River, Rain, Lumi: a recorded loop of a whole D-minor cloud, played at its own pitch whatever the chord) |
 | PLAY | Start and stop |
-| REC | Counts one bar in on the gems, then records what you play into a 2-bar loop; again stops. SEL + REC undoes the last take, once more empties the loop |
-| ARP | HOLD: a chord stays on after its key, also while you go to BREAK; its own key, or ARP again, lets it go |
+| REC | Counts one bar in on the gems, then records what you play into a 2-bar loop; again stops. SEL + REC undoes the last take, once more empties the loop. A recorded chord keeps the pad it was played with: choosing another pad later does not change it, and recording with another pad over it adds a layer (two pads a row), both sounding together |
+| ARP | On a pad: HOLD, a chord stays on after its key, also while you go to BREAK; its own key, or ARP again, lets it go. On a Key voice: an arpeggiator on the chord of the note, up and down: once for eighths (ARP 8), twice for sixteenths (ARP 16), three times thirty-seconds (ARP 32), again for off |
 | OCT - / + | Pad octave, -1 to +1 |
 | ALGORITHM | Break variations: 0 = as recorded; higher takes more pieces, from farther away and plays some backwards |
 | BREAK: white keys | 16 slices; while holding one, for that key: K1 length, K2 pitch, K3 mode (loop, ping-pong, reverse, one shot), K4 decay |
-| HOME | BREAK (at power-on), PAD, BASS, round again |
+| HOME | BREAK (at power-on), PAD & KEYS, BASS, round again. On BASS the keys light the notes the bass plays; on PAD & KEYS the notes of the chord sounding (a sequence, or a recorded loop) or the Key's note |
 | BASS | A synthesised bass while playing: PRESETS picks one of five lines of the break (STRAIGHT hits with the kick; DEEP, SYNCO, ROLL, BOUNCE follow the chord), K2 its volume, white keys its chords |
 | Fills | BREAK or BASS: SELECT asks for one of five one-bar fills, played from the next bar on the same break. PRESETS in BREAK while playing: a fill, then the new break at the same tempo |
 | Header | The life bar is the battery (green, yellow, red; blue on USB). Each HOME page has its colour: PAD mint, BASS gold |
-| Screen | The slice sounding is lit in the wave; the card lights on the beat; each break has its own sky; a padlock shows ARP hold |
+| Screen | The slice sounding is lit in the wave; the card lights on the beat; each break has its own sky; a padlock shows ARP hold on a pad, ARP 8 / 16 / 32 on a Key |
 | BREAK and PAD: black keys | Effects and voices (one-shots), one per key. A second press stops a sound |
 | K1-K4 | Break level, pad level, space, BPM |
 | PAD: white keys | Play the chord of the key's own note (Bb on the B key: D minor) |
 | PAD: SELECT | Chord type: m7 (the start), M7, m9, M9, 7, 9, sus2, sus4, add9, m11, 6, m, maj |
 | SEQ | Pad steps. SEQ again starts / stops the sequence (off by default, PLAY stops it); HOME leaves: black keys 1-4 pick a step, white keys put a chord in it, SELECT sets its type, REC clears it |
-| SEL (alone) | Tracker: two bars in 32 rows, played again at every step, with a wave over each of its three channels. SELECT picks the row; K1 writes the break's slice (S0..SF), K2 the bass note (semitones from the chord's root), K3 the pad chord (degrees from the step's chord, from that row on); a turn below the lowest goes back to the engine, REC clears the row, K4 is the tempo. Empty rows play as before. SEL or HOME leaves |
+| SEL (alone) | Tracker: two bars in 32 rows, played again at every step, with a wave over each of its three channels. SELECT picks the row; K1 writes the break's slice (S0..SF), K2 the bass note (semitones from the chord's root), K3 the pad chord (degrees from the step's chord, from that row on); a turn below the lowest goes back to the engine, REC clears the row, K4 is the tempo. Empty rows play as before. SEL or HOME leaves. While the song plays, the list scrolls with it (a turn by hand holds the cursor for three seconds) |
 | FX | Effects page (below) |
 | ENV | The pad's shape: K1 attack, K2 release, K3 tone, K4 pump (how much it ducks under the break). 50 = as the preset |
 | LFO | The pad's movement: K1 wobble, K2 tremolo, K3 rate (50 = the preset's, else in time), K4 sweep (0 = off). A new pad resets ENV and LFO; SAVE keeps them |
@@ -49,12 +49,11 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 A day in 24 minutes, one minute an hour, starting at 06:00 when the intro ends: the sun and then the moon cross the
 sky. Now and then a small dragon flies by, far off (at least a minute apart).
 
-## Scenes
+## Breaks and what stays
 
 The synth starts on scene 2 (MARS), unless a saved state says otherwise.
 
-One per built-in break (5), then one for each loaded user slot. While playing, a new scene comes in at the next
-two-bar line. Edits to a scene (tempo, space, steps, chord type) are kept with SAVE.
+The break changes the sound of the break and nothing else: the chord steps, the tracker, the bass line number, the tempo and the space are yours and stay across breaks. While playing, a new break comes in with a fill at the next bar line. All of them are kept with SAVE.
 
 Changing the tempo never changes the pitch of the break: it plays at its own speed, one sixteenth at a time.
 

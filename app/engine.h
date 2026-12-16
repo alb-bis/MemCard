@@ -67,6 +67,8 @@ static struct {
     volatile int8_t oct;                 /* the pads' octave: -1..1 */
     volatile uint8_t vary;               /* ALGORITHM: how much the break is shuffled, 0..100 */
     volatile uint8_t rec;                /* what is played by hand goes into the loop */
+    volatile int8_t keyv;                /* the key voice chosen on the PAD & KEYS page (-1: a pad) */
+    volatile uint8_t arp;                /* the keys' arpeggiator: 0 off, 1 eighths, 2 sixteenths, 3 thirty-seconds */
 } st;
 
 /* the pad's shape (ENV) and movement (LFO), 0..100. 50: as the preset has it; SWEEP: 0 is off */
@@ -87,13 +89,17 @@ static volatile uint8_t loop_bars = 16;          /* the length in use; the loop 
 static volatile int32_t loop_org;
 #define LOOPLEN ((int32_t)loop_bars * 16)
 static int32_t loop_pos(void) { int32_t p = ((int32_t)(uint32_t)(song >> 32) - loop_org) % LOOPLEN; return p < 0 ? p + LOOPLEN : p; }
-static struct { int8_t slice, shot; int16_t chord; } loop[NLOOP];
+#define NLAY 2                                   /* chords recorded with different pads sound together: two layers a row */
+static struct { int8_t slice, shot; int16_t chord[NLAY]; uint8_t pad[NLAY]; } loop[NLOOP];    /* a chord keeps the pad it was played with */
 static volatile uint32_t loop_n;         /* events written since the last clear: 0 = empty */
 static int32_t loop_at = -1, loop_skip = -1;
 static volatile int8_t loop_slice = -1;  /* the slice the loop is holding now */
 static void loop_clear(void)
 {
-    for (int i = 0; i < NLOOP; i++) { loop[i].slice = -1; loop[i].shot = -1; loop[i].chord = -1; }
+    for (int i = 0; i < NLOOP; i++) {
+        loop[i].slice = -1; loop[i].shot = -1;
+        for (int k = 0; k < NLAY; k++) { loop[i].chord[k] = -1; loop[i].pad[k] = 0; }
+    }
     loop_n = 0;
     loop_slice = -1;
 }
@@ -135,15 +141,12 @@ static void brk_load(uint32_t i, int now)
 static void scene_enter(uint32_t i, int now)
 {
     if (!brk_size(i)) i = 0;
-    scene[st.scn].bpm = (uint16_t)st.bpm;
-    scene[st.scn].space = st.space;
     st.scn = st.scn_next = (uint8_t)i;
     brk_load(i, now);
     uint32_t len = brk_len;
     int32_t native = (int32_t)((float)brk_n16 * SR * 15.0f / (float)len + 0.5f);
-    if (i == 2u) native = 140;           /* scene 3 (VENUS, a 120 BPM loop) starts at 140 */
-    st.bpm = (float)(scene[i].bpm ? scene[i].bpm : clamp(native, 80, 220));
-    st.space = scene[i].space;
+    if (i == 2u) native = 140;           /* VENUS (a 120 BPM loop) starts at 140 */
+    if (st.bpm < 1.0f) st.bpm = (float)clamp(native, 80, 220);       /* the tempo and the space are ours, not the break's: a new break keeps them */
 }
 
 static void scenes_init(void)
@@ -289,13 +292,14 @@ static const preset_t PRE[] = {
 #define PRE_LUMI 13u                             /* the ones PRESETS goes through */
 #define PRE_GLASS NPRE
 #define PRE_AIR (NPRE + 1u)
+#define CUR_INST ((uint8_t)(st.keyv >= 0 ? NPRE + (uint32_t)st.keyv : (uint32_t)st.pad))     /* the sound chosen now: a pad, or NPRE + a key voice */
 static float lfo_pos, vib_mul = 1.0f;
 
 /* ---- pad voices ---- */
 typedef struct {
     uint8_t on, gate, pad;
     float env, inc, frac, frac2, l, r;
-    float att, rel, gain;
+    float att, rel, rel0, gain;                  /* rel0: its own pad's release, whatever pad is chosen now */
     const int16_t *tab;
     float tl, tsc; uint32_t mk;
     float gain_syn, ng, dph, drate, d1, d2, uni_r, wander;
@@ -360,17 +364,20 @@ static const struct { const char *name; uint8_t n; int8_t iv[5]; } CHTYPE[NCHTYP
     {"maj", 4, {0, 4, 7, 12}},     {"m7b5", 4, {0, 3, 6, 10}},
 };
 
-static void chord_on(int32_t key)            /* degree | type << 8; < 0 = release */
+static void chord_on(int32_t key, uint8_t pad, int layer)    /* degree | type << 8; < 0 = release; the second layer adds to the first */
 {
-    for (int i = 0; i < NVOICES; i++) vo[i].gate = 0;
-    if (key < 0) return;
-    for (int i = 0; i < NVOICES; i++)        /* a new chord: the old tails leave in a third of a second (the reverb
+    if (!layer) {
+        for (int i = 0; i < NVOICES; i++) vo[i].gate = 0;
+        for (int i = 0; i < NVOICES; i++)    /* a new chord: the old tails leave in a third of a second (the reverb
                                               * keeps them sounding), or twenty voices pile up */
-        if (vo[i].on && vo[i].rel < 0.0006f) vo[i].rel = 0.0006f;
+            if (vo[i].on && vo[i].rel < 0.0006f) vo[i].rel = 0.0006f;
+    }
+    if (key < 0) return;
     int32_t deg = key & 255, type = (key >> 8) & 31, acc = ch_acc(key);
     /* the voicing: each tone goes to the octave nearest the last chord's middle, so the chords move by the smallest steps and
      * the notes stay in one window; a ninth or eleventh keeps off its neighbours by sitting an octave up */
-    static float vc = 55.0f;
+    static float vcs[NLAY] = {55.0f, 55.0f};
+    float vc = vcs[layer];
     int32_t vnote[6], np = CHTYPE[type].n, lo = (int32_t)vc - 6, sum = 0;
     for (int n = 0; n < np; n++) {
         int32_t pc = scale_note(deg) + acc + CHTYPE[type].iv[n];
@@ -381,10 +388,10 @@ static void chord_on(int32_t key)            /* degree | type << 8; < 0 = releas
         vnote[n] = note;
         sum += note;
     }
-    vc = fm_clampf((float)sum / (float)np, 51.0f, 60.0f);
+    vcs[layer] = vc = fm_clampf((float)sum / (float)np, 51.0f, 60.0f);
     for (int n = 0; n < np; n++) {
         int32_t note = vnote[n];
-        const preset_t *p = &PRE[st.pad];
+        const preset_t *p = &PRE[pad];
         float top = p->a >= S_DREAM ? (float)SYNB[p->a - S_DREAM] + 24.0f : 86.0f;
         if (p->up > 0) top -= (float)p->up;                 /* the higher side too */
         while ((float)(note + 12 * st.oct) > top) note -= 12;     /* too far up: thin, and dear to compute */
@@ -424,7 +431,7 @@ static void chord_on(int32_t key)            /* degree | type << 8; < 0 = releas
                 v->d1 = v->d2 = 1.0f; v->drate = 0.0f;
             }
             v->att = p->att;
-            v->rel = p->rel;
+            v->rel = v->rel0 = p->rel;
             v->gain = p->gain * (v->pad >= S_DREAM ? v->gain_syn : 1.0f);
             /* two different sounds (or octaves) sit closer to the middle, or the pad leans to one side */
             float near = p->a == p->b && !p->up ? 0.25f : 0.7f;
@@ -570,7 +577,11 @@ static float fill_read(float spb, uint32_t step, float x, uint32_t n16, float sr
 
 /* ---- the bass, synthesised: line 0 hits with the break's kick, the others are two-bar lines on the chord ---- */
 static int32_t cur_chord = -1;
+static uint32_t cur_sig;                     /* the same with the pads: a chord replayed with another pad sounds again */
+static uint8_t cloud_want;                   /* a chord of the pad LUMI is sounding: its cloud plays */
 #define NBASSL 8
+static volatile uint16_t pad_pcs;                   /* the pitch classes of the chord sounding, one bit each (the keys' lights) */
+static volatile int16_t bass_pc = -1;               /* the bass note sounding, its pitch class (the keys' lights) */
 static volatile uint8_t bass_sel[NALL], bass_vol = 70;
 static volatile uint8_t bass_pend[NALL];     /* the line picked; it takes over at the next bar (the screen shows this one) */
 static volatile int8_t bass_oct;             /* -1..1, OCT - / + on the BASS page */
@@ -632,27 +643,28 @@ static float bass_frame(float spb)
     static const uint32_t KICKS[NBREAKS] = {0x01010001u, 0x10410041u, 0x0405u, 0x0C05u, 0x15551555u, 65665u};
     static float env, target, ph, inc = 0.0017f, to = 0.0017f;
     static int32_t left, seen = -1, deg, type;
-    static int32_t bacc;
+    static int32_t bacc, bpc = -1;
     if (cur_chord >= 0) deg = cur_chord & 255, type = cur_chord >> 8 & 31, bacc = ch_acc(cur_chord);    /* the last chord stays */
     {                                        /* a new line waits for the first beat of the next bar */
         static int32_t pseen = -1;
         int32_t s16 = (int32_t)(uint32_t)(song >> 32);
         if (s16 != pseen) {
             pseen = s16;
-            if (!(s16 & 15) && bass_pend[st.scn] != bass_sel[st.scn]) bass_sel[st.scn] = bass_pend[st.scn];
+            if (!(s16 & 15) && bass_pend[0] != bass_sel[0]) bass_sel[0] = bass_pend[0];
         }
     }
-    uint32_t line = bass_sel[st.scn] % NBASSL;
+    uint32_t line = bass_sel[0] % NBASSL;
     int32_t root = 26 + (scale_note(deg) + bacc - 26) % 12 + 12 * bass_oct;             /* D1 .. Db2, an octave either way */
     {                                        /* the tracker: a written row plays its own note; the engine keeps the others */
         static int32_t tseen = -1;
         int32_t tat = (int32_t)(uint32_t)(song >> 32), row = tat & (TRK_ROWS - 1);
-        const trk_t *t = &trk[st.scn];
+        const trk_t *t = &trk[0];
         if (st.playing && tat != tseen) {
             tseen = tat;
             if (t->bas[row] != TRK_NONE) {
                 int32_t len = 1;
                 while (len < 16 && t->bas[(row + len) & (TRK_ROWS - 1)] == TRK_NONE) len++;
+                bpc = ((root + t->bas[row]) % 12 + 12) % 12;
                 to = 440.0f * fm_exp2f((float)(root + t->bas[row] - 69) / 12.0f) / SR;
                 if (left <= 0) inc = to;
                 left = (int32_t)((float)len * spb * 0.96f);
@@ -668,6 +680,7 @@ static float bass_frame(float spb)
             seen = at;
             uint32_t kicks = st.scn < NBREAKS ? KICKS[st.scn] : 0x11111111u;
             if (kicks >> (brk_src & 31u) & 1u) {
+                bpc = (root % 12 + 12) % 12;
                 to = inc = 440.0f * fm_exp2f((float)(root - 69) / 12.0f) / SR;
                 target = 1.0f;
             }
@@ -682,6 +695,7 @@ static float bass_frame(float spb)
             for (int i = 0; i < 12; i++)
                 if (n[i].len && n[i].at == (uint32_t)at % 32u) {
                     int iv = n[i].iv == 99 ? CHTYPE[type].iv[1] : n[i].iv;
+                    bpc = ((root + iv) % 12 + 12) % 12;
                     to = 440.0f * fm_exp2f((float)(root + iv - 69) / 12.0f) / SR;
                     if (left <= 0) inc = to;                  /* a fresh note starts in tune; a tied one slides */
                     left = (int32_t)((float)n[i].len * spb * 0.96f);
@@ -693,6 +707,7 @@ static float bass_frame(float spb)
     inc += (to - inc) * 0.004f;
     env = flush(env + (target - env) * (target > env ? 0.008f : 0.003f));
     ph = FRAC(ph + inc);
+    bass_pc = env > 0.05f && st.playing ? (int16_t)bpc : (int16_t)-1;
     if (env < 0.001f) return 0.0f;
     float x = 2.4f * fm_sin_turns(ph);
     x = x / (1.0f + fm_fabsf(x)) * 1.3f + 0.22f * fm_sin_turns(FRAC(2.0f * ph));
@@ -753,7 +768,7 @@ static float break_frame(float spb)
     static uint8_t now_rev, prev_rev;
     if (fill_on) return fill_read(spb, step, x, n16, src);
     if (step != seen) { seen = step; prev = now % n16; prev_rev = now_rev; now = vary_pick(step, n16); now_rev = vary_rev;
-        int8_t tb = trk[st.scn].brk[clock & (TRK_ROWS - 1)];
+        int8_t tb = trk[0].brk[clock & (TRK_ROWS - 1)];
         if (tb != TRK_NONE) { now = (uint32_t)tb * n16 / 16u; now_rev = 0; } }
     brk_src = (uint8_t)(now % n16);
     brk_key = (uint8_t)(now % n16 * 16u / n16);      /* where it is read from, jumps and all */
@@ -931,7 +946,19 @@ static void loop_frame(void)
         else if (loop[i].shot >= 0 && st.shot < 0) st.shot = (int8_t)(loop[i].shot | SHOT_LOOP);
     }
     if (st.rec && st.slice >= 0) { loop[i].slice = st.slice; loop_n++; }
-    if (st.rec && st.audition >= 0) { loop[i].chord = (int16_t)st.audition; loop_n++; }
+    if (st.rec && st.audition >= 0) {            /* the same pad again takes the place of its chord, another pad is a new layer */
+        int at = -1;
+        for (int k = 0; k < NLAY; k++)
+            if (loop[i].chord[k] >= 0 && loop[i].pad[k] == CUR_INST) at = k;
+        for (int k = 0; k < NLAY && at < 0; k++)
+            if (loop[i].chord[k] < 0) at = k;
+        if (at < 0) {                            /* both taken by other pads: the older goes */
+            for (int k = 0; k < NLAY - 1; k++) { loop[i].chord[k] = loop[i].chord[k + 1]; loop[i].pad[k] = loop[i].pad[k + 1]; }
+            at = NLAY - 1;
+        }
+        loop[i].chord[at] = (int16_t)st.audition; loop[i].pad[at] = CUR_INST;
+        loop_n++;
+    }
     loop_slice = loop[i].slice;
 }
 
@@ -977,6 +1004,192 @@ static float intro_frame(void)
 }
 
 /* one stereo frame at 22050 Hz */
+
+/* ---- KEYS: single notes (PAD & KEYS): synthesised voices, one note at a time (the Grand, a few at once), with an arpeggiator ---- */
+#define NKEYV 6
+static const char *const KEYN[NKEYV] = {"FELT", "AURORA", "HALO", "MIRAGE", "LULLABY", "GRAND"};
+static const float key_vol_g = 1.0f;
+static volatile int32_t key_want = -1;               /* what should sound: a chord key (degree | type << 8 ...), its root is the note; -1 none */
+static volatile uint8_t key_voice;                   /* 0 .. NKEYV - 1 */
+static const struct { float glide, vib, tone, att, rel, gain; int8_t oct; } KEYP[NKEYV] = {
+    {0.0010f, 0.04f, 0.68f, 0.0050f, 0.000454f, 0.046f, 12},   /* FELT: a muffled piano */
+    {0.0010f, 0.10f, 1.39f, 0.0346f, 0.000262f, 0.080f, 12},   /* AURORA: a wide, bright pad-lead */
+    {0.0010f, 0.07f, 0.95f, 0.0060f, 0.000300f, 0.080f, 12},   /* HALO: a dreamy e-piano */
+    {0.0200f, 0.12f, 0.85f, 0.0900f, 0.000200f, 0.152f, 12},   /* MIRAGE: three detuned saws, slowly opening */
+    {0.0010f, 0.00f, 1.30f, 0.0030f, 0.000400f, 0.071f, 12},   /* LULLABY: a music box */
+    {0.0010f, 0.00f, 1.00f, 0.0030f, 0.000400f, 1.0f, 0},      /* GRAND: an additive piano (its own voices) */
+};
+static inline float kf_saw(float t, float dt)
+{
+    float y = 2.0f * t - 1.0f;
+    if (t < dt) { float x = t / dt; y -= x + x - x * x - 1.0f; }
+    else if (t > 1.0f - dt) { float x = (t - 1.0f) / dt; y -= x * x + x + x + 1.0f; }
+    return y;
+}
+static inline float kf_sin(float x) { return fm_sin_turns(FRAC(x)); }
+static volatile int16_t key_pc = -1;                 /* the pitch class sounding now (the keys' lights), -1 none */
+
+/* GRAND: three registers measured on the Wirfahrn piano (C3, C5, C6): each partial's level and decay; between them the
+ * table is interpolated; per partial two strings beating slowly; a short hammer thud; a damper when the key is let go */
+#define PN_NP 10
+#define PN_V 4
+static const float PN_NOTE[3] = {48.0f, 72.0f, 84.0f};
+static const float PN_A[3][PN_NP] = {         /* dB */
+    {0, -7, -10, -22, -22, -22, -34, -40, -38, -50},
+    {0, -16, -24, -39, -52, -51, -60, -72, -80, -80},
+    {0, -37, -36, -66, -71, -80, -80, -80, -80, -80}};
+static const float PN_D[3][PN_NP] = {         /* dB per second: the measured ones, a good deal shorter: a piano, not a pad */
+    {24, 26, 28, 20, 20, 20, 16, 14, 14, 14},
+    {18, 15, 20, 34, 30, 34, 24, 16, 16, 16},
+    {24, 38, 34, 22, 16, 16, 16, 16, 16, 16}};
+static const float PN_B[3] = {0.0002f, 0.0004f, 0.0008f};
+static struct { float ph[PN_NP], bp[PN_NP], inc[PN_NP], binc[PN_NP], a[PN_NP], dm[PN_NP], fade, hammer, damp; int on; uint32_t age; } pnv[PN_V];
+static uint32_t pn_age;
+static void piano_on(float note)
+{
+    int v = 0;
+    for (int i = 0; i < PN_V; i++) { if (!pnv[i].on) { v = i; break; } if (pnv[i].age < pnv[v].age) v = i; }
+    int r = note < PN_NOTE[1] ? 0 : 1;
+    float lo = PN_NOTE[r], hi = PN_NOTE[r + 1], w = fm_clampf((note - lo) / (hi - lo), 0.0f, 1.0f);
+    if (note < PN_NOTE[0]) w = 0.0f;
+    float f0 = 440.0f * fm_exp2f((note - 69.0f) / 12.0f), B = PN_B[r] + (PN_B[r + 1] - PN_B[r]) * w;
+    for (int k = 0; k < PN_NP; k++) {
+        float adb = PN_A[r][k] + (PN_A[r + 1][k] - PN_A[r][k]) * w, ddb = PN_D[r][k] + (PN_D[r + 1][k] - PN_D[r][k]) * w;
+        float f = f0 * (float)(k + 1) * (1.0f + 0.5f * B * (float)((k + 1) * (k + 1)));      /* sqrt(1 + B k^2) */
+        pnv[v].inc[k] = f / SR;
+        pnv[v].binc[k] = (0.25f + 0.2f * (float)k) / SR;
+        pnv[v].a[k] = f < 0.45f * SR ? fm_exp2f(adb * 0.1660964f) : 0.0f;                 /* 10^(dB/20) */
+        pnv[v].dm[k] = fm_exp2f(-ddb * 0.1660964f / SR);
+        pnv[v].ph[k] = 0.0f;
+        pnv[v].bp[k] = (float)((k * 37u) & 15u) / 16.0f;
+    }
+    pnv[v].on = 1; pnv[v].fade = 1.0f; pnv[v].hammer = 1.0f; pnv[v].damp = 1.0f; pnv[v].age = ++pn_age;
+}
+static void piano_off(void) { for (int i = 0; i < PN_V; i++) if (pnv[i].on && pnv[i].age == pn_age) pnv[i].damp = 0.9985f; }   /* the last note's damper */
+static void piano_render(float *ol, float *or_)
+{
+    float sum = 0.0f;
+    static uint32_t nz = 22222u;
+    for (int i = 0; i < PN_V; i++) {
+        if (!pnv[i].on) continue;
+        float x = 0.0f, top = 0.0f;
+        for (int k = 0; k < PN_NP; k++) {
+            if (pnv[i].a[k] <= 1e-5f) continue;
+            float s = fm_sin_turns(pnv[i].ph[k]) * (0.75f + 0.25f * fm_sin_turns(FRAC(pnv[i].bp[k] + 0.25f)));
+            x += pnv[i].a[k] * s;
+            pnv[i].ph[k] = FRAC(pnv[i].ph[k] + pnv[i].inc[k]);
+            pnv[i].bp[k] = FRAC(pnv[i].bp[k] + pnv[i].binc[k]);
+            pnv[i].a[k] = flush(pnv[i].a[k] * pnv[i].dm[k] * pnv[i].damp);
+            if (pnv[i].a[k] > top) top = pnv[i].a[k];
+        }
+        if (pnv[i].hammer > 0.001f) {              /* the hammer: a short, dull thud */
+            nz = nz * 1664525u + 1013904223u;
+            x += pnv[i].hammer * 0.05f * ((float)(int32_t)nz * (1.0f / 2147483648.0f));
+            pnv[i].hammer *= 0.9985f;
+        }
+        if (pnv[i].age + PN_V - 1 < pn_age) pnv[i].fade *= 0.9985f;    /* an old note, pushed out, goes quiet */
+        sum += x * pnv[i].fade;
+        if (top < 3e-4f || pnv[i].fade < 0.01f) pnv[i].on = 0;
+    }
+    *ol = sum * 0.84f; *or_ = sum * 1.08f;
+}
+#ifdef PLAT_HOST
+#include <stdlib.h>
+#endif
+static void key_frame(float spb, float *ol, float *or_)
+{
+    static float ph, ph2, ph3, ph4, ph5, cur = 60.0f, env, dec = 1.0f, fenv = 1.0f, vt = 5.0f, vph, mod, s1[2], s2[2], c1[4], c2[4], dt = 0.01f, tgt = 60.0f;
+    static float free16;
+    static int32_t gate_left, prev_step = -1, prev_want = -2;
+    static uint32_t blk;
+    *ol = *or_ = 0.0f;
+    const int32_t kw = key_want;
+    const int k = key_voice < NKEYV ? key_voice : 0;
+    int fresh = 0;
+    if (kw < 0) { if (kw < 0 && prev_want >= 0 && k == 5) piano_off(); gate_left = 0; prev_step = -1; prev_want = kw; key_pc = -1; }
+    else {
+        int32_t deg = kw & 255, type = kw >> 8 & 31, acc = ch_acc(kw);
+        int32_t root = scale_note(deg) + acc + 12 * st.oct + KEYP[k].oct;
+        float t16;
+        if (st.playing) t16 = (float)((uint32_t)(song >> 32) & 63u) + (float)(uint32_t)(song >> 8 & 0xFFFFFFu) / 16777216.0f;
+        else { free16 += 1.0f / spb; if (free16 >= 64.0f) free16 -= 64.0f; t16 = free16; }
+        if (!st.arp) {                              /* a single note: sounding while its key is down */
+            if (kw != prev_want) { tgt = (float)root; fresh = 1; gate_left = 0x7fffffff; }
+            prev_step = -1;
+        } else {                                    /* the arpeggio: the chord on that note, up and down, in eighths .. thirty-seconds */
+            static const float PER[3] = {2.0f, 1.0f, 0.5f};
+            float per = PER[st.arp - 1];
+            int32_t step = (int32_t)(t16 / per);
+            if (step != prev_step || kw != prev_want) {
+                if (step != prev_step || prev_want < 0 || 1) {
+                    int n = CHTYPE[type].n, len = 2 * n - 2, j = step % len, i = j < n ? j : len - j;
+                    tgt = (float)(root + CHTYPE[type].iv[i]);
+                    fresh = 1; gate_left = (int32_t)(spb * per * 0.8f);
+                }
+                prev_step = step;
+            }
+        }
+        prev_want = kw;
+        if (fresh) key_pc = (int16_t)((((int32_t)tgt) % 12 + 12) % 12);
+    }
+    if (k == 5) {
+        if (fresh) piano_on(tgt);
+        if (st.arp && gate_left > 0 && --gate_left == 0) piano_off();
+        piano_render(ol, or_);
+        *ol *= key_vol_g * 0.15f; *or_ *= key_vol_g * 0.15f;
+        return;
+    }
+    const float gk = 1.0f - fm_expf(-1.0f / (KEYP[k].glide * SR));
+    const float ak = 1.0f - fm_expf(-1.0f / (KEYP[k].att * SR));
+    if (fresh) { if (env < 0.02f) cur = tgt; dec = 1.0f; fenv = 1.0f; vt = 0.0f; }
+    int on = gate_left > 0;
+    if (gate_left > 0 && gate_left != 0x7fffffff) gate_left--;
+    if (!on && env < 1e-5f) return;
+    if (!(blk++ & 15u)) {
+        float vd = KEYP[k].vib * fm_clampf((vt - 0.4f) * 2.5f, 0.0f, 1.0f);
+        float m = cur + vd * kf_sin(vph);
+        float f = 440.0f * fm_exp2f((m - 69.0f) / 12.0f);
+        dt = f / SR;
+        float cf = f * (3.0f + 6.0f * fenv) * KEYP[k].tone, g = fm_tanf(3.14159265f * fm_clampf(cf, 40.0f, 9000.0f) / SR);
+        c1[0] = 1.0f / (1.0f + g * (g + 0.9f)); c1[1] = g * c1[0]; c1[2] = g * c1[1];
+        c2[0] = 1.0f / (1.0f + g * (g + 0.7f)); c2[1] = g * c2[0]; c2[2] = g * c2[1];
+        vt += 16.0f / SR; vph = FRAC(vph + 16.0f * 5.5f / SR);
+        fenv *= 0.9702f;
+    }
+    cur += (tgt - cur) * gk;
+    dec *= 0.99992f;
+    mod = FRAC(mod + 0.23f / SR);
+    float lfo = kf_sin(mod), x;
+    switch (k) {
+    case 0: x = (kf_sin(ph) + 0.35f * kf_sin(2.0f * ph) * dec + 0.12f * kf_sin(3.0f * ph) * dec) * (0.12f + 1.2f * dec); break;
+    case 1: x = (0.3f * (kf_saw(ph, dt) + kf_saw(ph2, dt * 1.007f)) + 0.28f * (kf_saw(ph, dt) - kf_saw(FRAC(ph + 0.3f + 0.25f * lfo), dt))) * (0.85f + 0.4f * dec); break;
+    case 2: {   /* HALO: FM e-piano, two detuned copies, the tine dying first */
+        float d1 = dec * dec, d2 = d1 * dec;
+        float a = kf_sin(ph + 0.9f * d1 * kf_sin(ph)) * (0.35f + 0.65f * dec) + 0.12f * d2 * kf_sin(FRAC(ph * 7.0f));
+        float b = kf_sin(ph2 + 0.9f * d1 * kf_sin(ph2)) * (0.35f + 0.65f * dec) + 0.12f * d2 * kf_sin(FRAC(ph2 * 7.0f));
+        x = 0.6f * (a + b); break; }
+    case 3:     /* MIRAGE: three detuned saws and a sub, the brightness drifting */
+        x = 0.28f * (kf_saw(ph, dt) + kf_saw(ph2, dt * 1.006f) + kf_saw(ph3, dt * 0.994f)) + 0.45f * kf_sin(ph) * (0.8f + 0.2f * lfo); break;
+    default: {  /* LULLABY: a music box, inharmonic partials each dying at its own speed */
+        float d2 = dec * dec, d4 = d2 * d2;
+        x = 0.9f * kf_sin(ph) * (0.4f + 0.6f * dec) + 0.35f * kf_sin(ph4) * d2 + 0.18f * kf_sin(ph5) * d4; break; }
+    }
+    ph = FRAC(ph + dt);
+    ph2 = FRAC(ph2 + dt * (k == 1 ? 1.007f : k == 2 ? 1.0035f : 1.004f));
+    ph3 = FRAC(ph3 + dt * 0.994f);
+    ph4 = FRAC(ph4 + dt * 4.0f * 1.0023f);
+    ph5 = FRAC(ph5 + dt * 6.7f);
+    {   /* two low-passes */
+        float v3 = x - s1[1], v1 = c1[0] * s1[0] + c1[1] * v3, v2 = s1[1] + c1[1] * s1[0] + c1[2] * v3;
+        s1[0] = 2.0f * v1 - s1[0]; s1[1] = 2.0f * v2 - s1[1]; x = v2;
+        v3 = x - s2[1]; v1 = c2[0] * s2[0] + c2[1] * v3; v2 = s2[1] + c2[1] * s2[0] + c2[2] * v3;
+        s2[0] = 2.0f * v1 - s2[0]; s2[1] = 2.0f * v2 - s2[1]; x = v2;
+    }
+    env = flush(env + ((on ? 1.0f : 0.0f) - env) * (on ? ak : KEYP[k].rel));
+    float a = x * env * KEYP[k].gain * key_vol_g;
+    *ol = a * 0.84f; *or_ = a * 1.08f;
+}
+
 static void engine_frame(float *outl, float *outr)
 {
     if (st.restart) { st.restart = 0; song = 0; loop_org = 0; cur_chord = -1; brk_off = 0; resume_from = -1; was_slice = -1; loop_at = loop_skip = -1; fill_on = fill_req = 0; }
@@ -985,20 +1198,51 @@ static void engine_frame(float *outl, float *outr)
     float spb = SR * 15.0f / st.bpm;               /* samples per sixteenth */
 
     int32_t want = st.audition, tag = want;        /* the chord that should sound */
-    if (want < 0 && st.playing) tag = want = loop[loop_pos()].chord;
+    struct { int32_t key; uint8_t pad; } lay[NLAY + 1];     /* and each with its own pad: a chord by hand with the one chosen now, the loop's with theirs */
+    int nl = 0;
+    if (want >= 0) { lay[nl].key = want; lay[nl++].pad = CUR_INST; }
+    if (st.playing) {
+        const __typeof__(loop[0]) *row = &loop[loop_pos()];
+        for (int k = 0; k < NLAY; k++)
+            if (row->chord[k] >= 0 && !(want >= 0 && row->pad[k] == CUR_INST) && nl <= NLAY) { lay[nl].key = row->chord[k]; lay[nl++].pad = row->pad[k]; }
+        if (want < 0 && nl) tag = want = lay[0].key;
+    }
     if (want < 0 && st.playing && st.seq_on) {
-        const scene_t *sc = &scene[st.scn];
+        const scene_t *sc = &scene[0];
         int32_t step = (int32_t)(uint32_t)(song >> 37) % NSTEPS;      /* each step: 2 bars */
         if (sc->prog[step] >= 0) {
             int32_t deg = sc->prog[step], row = (int32_t)(uint32_t)(song >> 32) & (TRK_ROWS - 1);
             for (int j = row; j >= 0; j--)                    /* the tracker: from a written row, another chord */
-                if (trk[st.scn].pad[j] != TRK_NONE) { deg += trk[st.scn].pad[j]; break; }
+                if (trk[0].pad[j] != TRK_NONE) { deg += trk[0].pad[j]; break; }
             deg = deg < 0 ? 0 : deg > 20 ? 20 : deg;
             want = deg | (int32_t)sc->type[step] << 8 | (sc->acc[step] > 0 ? CH_SHARP : sc->acc[step] < 0 ? CH_FLAT : 0);
         }
         tag = want < 0 ? -1 : want | (step + 1) << 16;
     }
-    if (tag != cur_chord) { cur_chord = tag; chord_on(want); }
+    if (want >= 0 && !nl) { lay[nl].key = want; lay[nl++].pad = CUR_INST; }       /* the sequence's, with the pad chosen now */
+    uint32_t sig = (uint32_t)tag;                  /* what sounds: the chords and their pads */
+    for (int k = 0; k < nl; k++) sig = sig * 2654435761u + (uint32_t)lay[k].key * 257u + lay[k].pad + 1u;
+    if (tag != cur_chord || sig != cur_sig) {
+        cur_chord = tag; cur_sig = sig;
+        chord_on(-1, 0, 0);                        /* the old ones let go */
+        cloud_want = 0;
+        uint16_t pm = 0;
+        for (int k = 0; k < nl && k < NLAY; k++) {
+            if (lay[k].pad >= NPRE) continue;            /* a key voice plays single notes: below */
+            chord_on(lay[k].key, lay[k].pad, k);
+            if (lay[k].pad == PRE_LUMI) cloud_want = 1;
+            for (int j = 0; j < CHTYPE[lay[k].key >> 8 & 31].n; j++)
+                pm |= (uint16_t)(1u << (((scale_note(lay[k].key & 255) + ch_acc(lay[k].key) + CHTYPE[lay[k].key >> 8 & 31].iv[j]) % 12 + 12) % 12));
+        }
+        pad_pcs = pm;
+    }
+    {
+        int32_t kwant = -1;
+        uint8_t kvo = 0;
+        for (int k = 0; k < nl && k < NLAY; k++)
+            if (lay[k].pad >= NPRE) { kwant = lay[k].key; kvo = (uint8_t)(lay[k].pad - NPRE); break; }
+        key_voice = kvo; key_want = kwant;
+    }
 
     float b = 0.0f;
     if (st.playing || st.slice >= 0) b = break_frame(spb);
@@ -1036,7 +1280,7 @@ static void engine_frame(float *outl, float *outr)
     for (int i = 0; i < NVOICES; i++) {
         voice_t *v = &vo[i];
         if (!v->on) continue;
-        if (v->gate) v->rel = p->rel * rel_mul;
+        if (v->gate) v->rel = v->rel0 * rel_mul;
         v->env += v->gate ? (1.0f - v->env) * fm_clampf(v->att * att_mul, 0.0f, 0.01f) : -v->env * v->rel;
         if (!v->gate && v->env < 0.005f) { v->on = 0; continue; }
         float s = v_read(v) * v->env * v->gain;
@@ -1062,7 +1306,7 @@ static void engine_frame(float *outl, float *outr)
         k *= 1.0f - sweep * (0.5f - 0.5f * fm_sin_turns(FRAC(at + 0.25f)));
         if (k < 0.012f) k = 0.012f;
     }
-    float cd = cloud_frame(st.pad == PRE_LUMI && cur_chord >= 0);
+    float cd = cloud_frame(cloud_want);
     pl += cd;
     pr += cd;
     fl += (pl - fl) * k;
@@ -1078,6 +1322,9 @@ static void engine_frame(float *outl, float *outr)
     float g = (float)st.pad_vol * 0.0011f * 1.585f * duck;       /* +4 dB: the pads sit low, under the break */
     pl = tl * g * (1.0f - trem * (0.5f + 0.5f * lfo));       /* both sides breathe together */
     pr = tr * g * (1.0f - trem * (0.5f + 0.5f * lfo));
+    float kyl, kyr;
+    key_frame(spb, &kyl, &kyr);
+    pl += kyl; pr += kyr;
     float sl = shots_frame() * 0.4f, sr = sl;    /* their own channel on FX and EDIT, never ducked */
     float ql = bass, qr = bass;
 
@@ -1132,6 +1379,7 @@ static void engine_frame(float *outl, float *outr)
     pr += it;
     float rl = 0.0f, rr = 0.0f;
     for (int i = 0; i < NT; i++) rl += *ch[i][0] * send[i], rr += *ch[i][1] * send[i];
+    rl += kyl * 0.30f; rr += kyr * 0.30f;
     float wet2[2];
     PLAT_FAR(reverb)(rl, rr, fb, damp, wet2);
     float wl = wet2[0], wr = wet2[1];

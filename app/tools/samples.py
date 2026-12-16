@@ -47,12 +47,16 @@ BREAKS = [("JUPITER", "breaks/Frantic_180.wav", 32), ("MARS", "breaks/Flower_Gat
 # one-shots on the black keys (BREAK and PAD), left to right: effects, then voices (11025 Hz, 2.85 s at most)
 SHOT_SR, SHOT_SECS = 11025, 2.85
 SHOTS = [("JUNGLE ROLL", "fx/Jungle_FX_Roll.wav"), ("SUB DROP", "fx/Sub_Drop.wav"), ("WATER SPIN", "fx/Blue_Water_Spin.wav"),
-         ("FX 47", "fx/FX_47.wav"), ("FX 39", "fx/FX_39.wav"), ("RISE", "vox/Rise_Vox_female.wav"),
+         ("GHOST WHISPERS", "fx/Ghost_Whispers.wav"), ("FX 39", "fx/FX_39.wav"), ("RISE", "vox/Rise_Vox_female.wav"),
          ("SOUL", "vox/Soul_Vox_female.wav"), ("HEAVEN", "vox/Heaven_Vox_female.wav"), ("DREAM VOX", "vox/Dream_Vox_female.wav"),
          ("SOVEREIGN", "vox/Sovreign_Vox_female.wav"), ("WHAT YA GONNA", "vox/What_Ya_Gonna_Vox_female.wav")]
 
+SHOT_GAIN = {"fx/Ghost_Whispers.wav": 2.2}      # a quiet, peaky sound: lifted to the level of the others
+
 def shot(path):
     x = load(path, sr=SHOT_SR)
+    g = SHOT_GAIN.get(str(path).split("samples/")[-1], 1.0)
+    x = [max(-32767, min(32767, int(v * g))) for v in x]
     loud = [i for i, v in enumerate(x) if abs(v) > 250]
     x = x[loud[0]:loud[-1] + 1][:int(SHOT_SECS * SHOT_SR)]
     n = min(len(x), int(0.25 * SHOT_SR))
