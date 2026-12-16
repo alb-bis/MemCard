@@ -10,7 +10,7 @@ Breaks come from freesound.org; the licence is the one shown on each sound's pag
 | breaks/Amen_Bar_Dolfeus_137.wav | https://freesound.org/people/Dolfeus/sounds/43389/ | CC0 | **cut from The Winstons' recording: not safe** |
 | breaks/Obsidian_168.wav (first 2 bars) | https://freesound.org/people/midge-f/sounds/810427/ | CC0 | made in Loopmix |
 | breaks/Stunn18_189.wav | not recorded | not recorded | sent by the author of the firmware |
-| fx/Ghost_Whispers.wav | https://freesound.org/people/ienba/sounds/656439/ | | "ghost-whispers" by ienba, sent by the author of the firmware; the fourth black key's sound |
+| fx/Ghost_Whispers.wav | https://freesound.org/people/IENBA/sounds/656439/ | not recorded | "ghost-whispers" by IENBA, sent by the author of the firmware; the fourth black key's sound |
 | fx/D4CYMB38.wav | not recorded | not recorded | sent by the author of the firmware; the FX page's cymbal |
 
 Not recorded yet: the origin of `fx/` and of `vox/`.
