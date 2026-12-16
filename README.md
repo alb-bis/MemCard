@@ -91,3 +91,7 @@ GitHub Actions builds the firmware on every push (`.github/workflows/build.yml`)
 ## Audio sketch
 
 `python3 sketch/demo.py` writes `build/demo.wav` (needs ffmpeg, numpy, scipy).
+
+## License
+
+GPL-3.0-only, see [LICENSE](LICENSE).
