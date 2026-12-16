@@ -1043,7 +1043,7 @@ static const float PN_D[3][PN_NP] = {         /* dB per second: the measured one
     {18, 15, 20, 34, 30, 34, 24, 16, 16, 16},
     {24, 38, 34, 22, 16, 16, 16, 16, 16, 16}};
 static const float PN_B[3] = {0.0002f, 0.0004f, 0.0008f};
-static struct { float ph[PN_NP], bp[PN_NP], inc[PN_NP], binc[PN_NP], a[PN_NP], dm[PN_NP], fade, hammer, damp; int on; uint32_t age; } pnv[PN_V];
+static struct { float ph[PN_NP], bp[PN_NP], inc[PN_NP], binc[PN_NP], bf[PN_NP], a[PN_NP], dm[PN_NP], fade, hammer, damp; int on; uint32_t age; uint8_t np; } pnv[PN_V];
 static uint32_t pn_age;
 static void piano_on(float note)
 {
@@ -1053,12 +1053,16 @@ static void piano_on(float note)
     float lo = PN_NOTE[r], hi = PN_NOTE[r + 1], w = fm_clampf((note - lo) / (hi - lo), 0.0f, 1.0f);
     if (note < PN_NOTE[0]) w = 0.0f;
     float f0 = 440.0f * fm_exp2f((note - 69.0f) / 12.0f), B = PN_B[r] + (PN_B[r + 1] - PN_B[r]) * w;
+    pnv[v].np = 0;
+    if (st.arp) for (int i = 0; i < PN_V; i++) if (pnv[i].on) pnv[i].damp = 0.9975f;       /* arpeggiated: each new note lets the last ones go, short and clean */
     for (int k = 0; k < PN_NP; k++) {
         float adb = PN_A[r][k] + (PN_A[r + 1][k] - PN_A[r][k]) * w, ddb = PN_D[r][k] + (PN_D[r + 1][k] - PN_D[r][k]) * w;
         float f = f0 * (float)(k + 1) * (1.0f + 0.5f * B * (float)((k + 1) * (k + 1)));      /* sqrt(1 + B k^2) */
         pnv[v].inc[k] = f / SR;
         pnv[v].binc[k] = (0.25f + 0.2f * (float)k) / SR;
-        pnv[v].a[k] = f < 0.45f * SR ? fm_exp2f(adb * 0.1660964f) : 0.0f;                 /* 10^(dB/20) */
+        pnv[v].a[k] = f < 5000.0f && adb > -56.0f ? fm_exp2f(adb * 0.1660964f) : 0.0f;     /* 10^(dB/20); under -56 dB: left out (its cost is not worth it) */
+        pnv[v].bf[k] = 0.75f + 0.25f * kf_sin(FRAC((float)((k * 37u) & 15u) / 16.0f + 0.25f));
+        if (pnv[v].a[k] > 0.0f) pnv[v].np = (uint8_t)(k + 1);
         pnv[v].dm[k] = fm_exp2f(-ddb * 0.1660964f / SR);
         pnv[v].ph[k] = 0.0f;
         pnv[v].bp[k] = (float)((k * 37u) & 15u) / 16.0f;
@@ -1068,30 +1072,39 @@ static void piano_on(float note)
 static void piano_off(void) { for (int i = 0; i < PN_V; i++) if (pnv[i].on && pnv[i].age == pn_age) pnv[i].damp = 0.9985f; }   /* the last note's damper */
 static void piano_render(float *ol, float *or_)
 {
+    /* every other sample: the partials worked out at half the rate (all of them are under 5 kHz), the samples between
+     * the average of the two neighbours: half the cost */
+    static float y0, y1;
+    static uint32_t nz = 22222u, blk, odd;
+    if (odd++ & 1u) { float m = 0.5f * (y0 + y1); *ol = m * 0.84f; *or_ = m * 1.08f; return; }
+    y0 = y1;
+    const int refresh = !(blk++ & 7u);                  /* the beating of the two strings is slow: worked out every 16 samples */
     float sum = 0.0f;
-    static uint32_t nz = 22222u;
     for (int i = 0; i < PN_V; i++) {
         if (!pnv[i].on) continue;
         float x = 0.0f, top = 0.0f;
-        for (int k = 0; k < PN_NP; k++) {
-            if (pnv[i].a[k] <= 1e-5f) continue;
-            float s = fm_sin_turns(pnv[i].ph[k]) * (0.75f + 0.25f * fm_sin_turns(FRAC(pnv[i].bp[k] + 0.25f)));
-            x += pnv[i].a[k] * s;
-            pnv[i].ph[k] = FRAC(pnv[i].ph[k] + pnv[i].inc[k]);
-            pnv[i].bp[k] = FRAC(pnv[i].bp[k] + pnv[i].binc[k]);
-            pnv[i].a[k] = flush(pnv[i].a[k] * pnv[i].dm[k] * pnv[i].damp);
+        for (int k = 0; k < pnv[i].np; k++) {
+            if (pnv[i].a[k] <= 2e-4f) continue;
+            x += pnv[i].a[k] * pnv[i].bf[k] * fm_sin_turns(pnv[i].ph[k]);
+            pnv[i].ph[k] = FRAC(pnv[i].ph[k] + 2.0f * pnv[i].inc[k]);
+            if (refresh) {
+                pnv[i].bp[k] = FRAC(pnv[i].bp[k] + 16.0f * pnv[i].binc[k]);
+                pnv[i].bf[k] = 0.75f + 0.25f * fm_sin_turns(FRAC(pnv[i].bp[k] + 0.25f));
+            }
+            pnv[i].a[k] = flush(pnv[i].a[k] * pnv[i].dm[k] * pnv[i].dm[k] * pnv[i].damp * pnv[i].damp);
             if (pnv[i].a[k] > top) top = pnv[i].a[k];
         }
         if (pnv[i].hammer > 0.001f) {              /* the hammer: a short, dull thud */
             nz = nz * 1664525u + 1013904223u;
             x += pnv[i].hammer * 0.05f * ((float)(int32_t)nz * (1.0f / 2147483648.0f));
-            pnv[i].hammer *= 0.9985f;
+            pnv[i].hammer *= 0.997f;
         }
-        if (pnv[i].age + PN_V - 1 < pn_age) pnv[i].fade *= 0.9985f;    /* an old note, pushed out, goes quiet */
+        if (pnv[i].age + PN_V - 1 < pn_age) pnv[i].fade *= 0.997f;     /* an old note, pushed out, goes quiet */
         sum += x * pnv[i].fade;
         if (top < 3e-4f || pnv[i].fade < 0.01f) pnv[i].on = 0;
     }
-    *ol = sum * 0.84f; *or_ = sum * 1.08f;
+    y1 = sum;
+    *ol = y0 * 0.84f; *or_ = y0 * 1.08f;
 }
 #ifdef PLAT_HOST
 #include <stdlib.h>
@@ -1139,8 +1152,9 @@ static void key_frame(float spb, float *ol, float *or_)
         *ol *= key_vol_g * 0.15f; *or_ *= key_vol_g * 0.15f;
         return;
     }
-    const float gk = 1.0f - fm_expf(-1.0f / (KEYP[k].glide * SR));
-    const float ak = 1.0f - fm_expf(-1.0f / (KEYP[k].att * SR));
+    static int gk_for = -1;                                   /* the glide and attack coefficients: worked out when the voice changes, not every sample */
+    static float gk, ak;
+    if (gk_for != k) { gk_for = k; gk = 1.0f - fm_expf(-1.0f / (KEYP[k].glide * SR)); ak = 1.0f - fm_expf(-1.0f / (KEYP[k].att * SR)); }
     if (fresh) { if (env < 0.02f) cur = tgt; dec = 1.0f; fenv = 1.0f; vt = 0.0f; }
     int on = gate_left > 0;
     if (gate_left > 0 && gate_left != 0x7fffffff) gate_left--;

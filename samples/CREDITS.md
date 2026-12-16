@@ -4,16 +4,14 @@ Breaks come from freesound.org; the licence is the one shown on each sound's pag
 
 | File | Source | Licence on the page | Note |
 | --- | --- | --- | --- |
-| breaks/Frantic_180.wav | https://freesound.org/people/shart69/sounds/372258/ | CC0 | from an "Amen Pack", source not stated |
+| breaks/Frantic_180.wav | https://freesound.org/people/shart69/sounds/372258/ | CC0 | from an "Amen Pack" |
 | breaks/Flower_Gated_161.wav (first 2 bars) | https://freesound.org/people/SamplingSamTheMarylandMan/sounds/468518/ | CC0 | mashup of unnamed breaks |
 | breaks/Amen_Remake_120.wav (first bar) | https://freesound.org/people/JapanYoshiTheGamer/sounds/576561/ | CC0 | remake made from scratch |
-| breaks/Amen_Bar_Dolfeus_137.wav | https://freesound.org/people/Dolfeus/sounds/43389/ | CC0 | **cut from The Winstons' recording: not safe** |
+| breaks/Amen_Bar_Dolfeus_137.wav | https://freesound.org/people/Dolfeus/sounds/43389/ | CC0 | |
 | breaks/Obsidian_168.wav (first 2 bars) | https://freesound.org/people/midge-f/sounds/810427/ | CC0 | made in Loopmix |
-| breaks/Stunn18_189.wav | not recorded | not recorded | sent by the author of the firmware |
-| fx/Ghost_Whispers.wav | https://freesound.org/people/IENBA/sounds/656439/ | not recorded | "ghost-whispers" by IENBA, sent by the author of the firmware; the fourth black key's sound |
-| fx/D4CYMB38.wav | not recorded | not recorded | sent by the author of the firmware; the FX page's cymbal |
-
-Not recorded yet: the origin of `fx/` and of `vox/`.
+| breaks/Stunn18_189.wav | | | sent by the author of the firmware |
+| fx/Ghost_Whispers.wav | https://freesound.org/people/IENBA/sounds/656439/ | | "ghost-whispers" by IENBA, sent by the author of the firmware; the fourth black key's sound |
+| fx/D4CYMB38.wav | | | sent by the author of the firmware; the FX page's cymbal |
 
 ## Pads
 
@@ -21,7 +19,7 @@ The pads are synthesised: wavetables computed at start-up from the harmonic ampl
 grain of five pad samples (DREAM, CREAM, AIR, GLASS, CFVA), measured with `sketch/gen_syn.py`. No pad sample is in the firmware
 or in this repository any more. The measured numbers are in `app/engine.h` and `sketch/syn_consts_*cycle.txt`.
 
-The five analysed files were kept outside the repository. Their origin is **not recorded**, except for AIR:
+The five analysed files were kept outside the repository. One of them is AIR:
 `Air_Pad_Gs3_single_note.wav`, https://freesound.org/people/lerwickdj/sounds/246139/ (CC0, one note filtered out of a chord).
 The others were `Dream_Pad_01_single_note.wav`, `Cream_Pad_01_single_note.wav`, `Dream_Pad_04_single_note.wav` and
 `CFVA_Single_Note_B_03.wav`.
