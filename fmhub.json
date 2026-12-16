@@ -9,5 +9,6 @@
   "devices": [
     "m-vave-fm-1"
   ],
-  "sounds": "CC0: see samples/CREDITS.md"
+  "sounds": "CC0: see samples/CREDITS.md",
+  "verify": "hub-54a21893"
 }
