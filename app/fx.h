@@ -5,7 +5,7 @@
 
 enum { T_BREAK, T_PAD, T_BASS, T_SHOT, NT };   /* SHOT: the black keys' effects and voices */
 enum { FX_CHORUS, FX_FLANGER, FX_PHASER, FX_DRIVE, FX_CRUSH, FX_REVERB, FX_DELAY, FX_LOWPASS, FX_HIPASS,
-       FX_GATE8, FX_GATE16, FX_PUMP, FX_TREMOLO, FX_AUTOPAN, FX_VIBRATO, FX_WAH, FX_SWEEP, FX_FREEZE, FX_HALF,
+       FX_GATE8, FX_GATE16, FX_PUMP, FX_TREMOLO, FX_AUTOPAN, FX_VIBRATO, FX_WAH, FX_SWEEP, FX_FREEZE, FX_CYMBAL,
        FX_RADIO, FX_ROLL8, FX_ROLL16, FX_REVERSE, FX_TAPESTOP, FX_GATE3, FX_MUTE, NFX };
 enum { AM_CHORUS, AM_REVERB, AM_DELAY, AM_DRIVE, NAM };
 
@@ -16,7 +16,7 @@ static float fx_rv[NT] = {1.0f, 1.0f, 0.0f, 1.0f}, fx_dl[NT], fx_dr[NT];
 
 #define CH_N 1024                           /* chorus and vibrato */
 #define FL_N 256                            /* flanger */
-#define RB_N 4096                           /* rolls, reverse, half, tape stop: 0.37 s at 11025 Hz */
+#define RB_N 4096                           /* rolls, reverse, tape stop: 0.37 s at 11025 Hz */
 #define RB_MAX (2 * RB_N - 4)               /* the same, in 22050 Hz samples */
 /* the pool holds two targets' buffers; the other two live in ordinary RAM */
 static int16_t ch_a[2][CH_N] PLAT_POOL, ch_b[NT - 2][CH_N];
@@ -114,15 +114,6 @@ static void fx_process(int i, float *l, float *r, float t16, float spb)
                   fm_clampf((float)(n - s->pos) * (1.0f / 64.0f), 0.0f, 1.0f);
         x[0] = x[1] = rb_read(i, g[FX_REVERSE] > 0.5f ? (float)(s->pos + 1) : (float)(n - s->pos)) * e;
         s->pos++;
-    } else if (g[FX_HALF] > 0.001f) {        /* half speed, catching up every four sixteenths */
-        int n = (int)(4.0f * spb);
-        if (n > 2 * RB_MAX) n = 2 * RB_MAX;
-        if (s->pos >= n) s->pos = 0;
-        float e = fm_clampf((float)s->pos * (1.0f / 64.0f), 0.0f, 1.0f) *
-                  fm_clampf((float)(n - s->pos) * (1.0f / 64.0f), 0.0f, 1.0f);
-        y = rb_read(i, (float)s->pos * 0.5f + 2.0f) * e;
-        s->pos++;
-        for (int c = 0; c < 2; c++) x[c] += g[FX_HALF] * (y - x[c]);
     } else
         s->pos = 0;
     if (g[FX_TAPESTOP] > 0.001f) {           /* the tape slows down and stops in 0.7 s */

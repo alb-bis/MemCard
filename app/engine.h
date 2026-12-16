@@ -4,7 +4,7 @@
 #include "samples.h"
 
 #define SR 22050.0f
-#define NSTEPS 4
+#define NSTEPS 8                                 /* two bars each: 16 bars */
 #define NVOICES 20
 #include "fx.h"
 #define INTRO_CUT_S 5.4f
@@ -32,16 +32,25 @@ static inline __attribute__((always_inline)) int32_t ad_next(adpcm_t *a, const u
 /* ---- state ---- */
 #include "userbrk.h"
 #define NALL (NBREAKS + USLOTS)              /* one scene per break: the built-in ones, then the user slots */
-enum { CH_M7, NCHTYPES = 13 };        /* m7: where every scene starts */
+enum { CH_M7, NCHTYPES = 14 };        /* m7: where every scene starts */
 
 typedef struct {
     int8_t prog[NSTEPS];                     /* chord degree of each step, -1 empty */
     uint8_t type[NSTEPS];                    /* chord type of each step */
+    int8_t acc[NSTEPS];                      /* -1 flat, 0, 1 sharp */
     uint8_t ltype;                           /* chord type of the white keys */
     uint8_t space;
     uint16_t bpm;                            /* 0 = the break's own tempo */
 } scene_t;
 static scene_t scene[NALL];
+
+/* the tracker: two bars, 32 sixteenths, played again at every step. A written row replaces what the engine would do on it; an
+ * empty one (TRK_NONE) leaves it. break: the slice (0..15); bass: the note, in semitones from the chord's root, held to the next
+ * written row; pad: the chord, in scale degrees from the step's own, from that row to the next written one */
+#define TRK_ROWS 32
+#define TRK_NONE 127
+typedef struct { int8_t brk[TRK_ROWS], bas[TRK_ROWS], pad[TRK_ROWS]; } trk_t;
+static trk_t trk[NALL];
 
 static struct {
     volatile uint8_t playing, scn, scn_next;
@@ -139,18 +148,29 @@ static void scene_enter(uint32_t i, int now)
 
 static void scenes_init(void)
 {
-    /* degrees in D minor: 0 = D, 1 = E, 2 = F, 3 = G, 4 = A, 5 = Bb, 6 = C */
-    static const int8_t prog[5][NSTEPS] = {{0, 5, 3, 4}, {0, 2, 5, 6}, {3, 4, 0, 0}, {5, 6, 0, 4}, {0, 6, 5, 6}};
-    static const uint8_t space[5] = {60, 75, 45, 85, 65};
+    /* degrees in D minor: 0 = D, 1 = E, 2 = F, 3 = G, 4 = A, 5 = Bb, 6 = C. Each step is {degree, type, accidental}; types
+     * 0 m7, 12 maj. The rounds follow one shape: tonic, a major chord a tone or two below, a minor chord of a foreign root,
+     * back to the tonic, the same major chord again, then a fourth or sixth, and a minor chord that slips down by a semitone. */
+    static const int8_t prog[6][NSTEPS][3] = {
+        {{0, 0, 0}, {6, 12, 0}, {3, 0, -1}, {0, 0, 0}, {6, 12, 0}, {3, 0, 0}, {4, 0, 0}, {4, 0, -1}},
+        {{0, 0, 0}, {6, 12, 0}, {6, 0, -1}, {0, 0, 0}, {6, 12, 0}, {3, 0, 0}, {1, 0, 0}, {1, 0, -1}},
+        {{0, 0, 0}, {5, 12, 0}, {3, 0, 0}, {0, 0, 0}, {5, 12, 0}, {1, 0, 0}, {6, 0, 0}, {6, 0, 1}},
+        {{0, 0, 0}, {6, 12, 0}, {4, 12, -1}, {0, 0, 0}, {6, 12, 0}, {3, 0, 0}, {3, 0, -1}, {2, 0, 0}},
+        {{0, 0, 0}, {2, 12, 0}, {1, 12, -1}, {0, 0, 0}, {6, 12, 0}, {5, 0, 0}, {4, 0, 0}, {4, 0, -1}},
+        {{0, 0, 0}, {3, 12, 0}, {4, 0, -1}, {0, 0, 0}, {3, 12, 0}, {5, 0, 0}, {4, 0, 0}, {4, 0, -1}},
+    };
+    static const uint8_t space[6] = {60, 75, 45, 85, 65, 55};
     for (uint32_t i = 0; i < NALL; i++) {
-        uint32_t k = i % 5u;
+        uint32_t k = i < NBREAKS ? i : (i - NBREAKS) % 5u;      /* each break its own round; the user slots take the first five in turn */
         for (int n = 0; n < NSTEPS; n++) {
-            scene[i].prog[n] = prog[k][n];
-            scene[i].type[n] = CH_M7;
+            scene[i].prog[n] = prog[k][n][0];
+            scene[i].type[n] = (uint8_t)prog[k][n][1];
+            scene[i].acc[n] = prog[k][n][2];
         }
         scene[i].ltype = CH_M7;
         scene[i].space = space[k];
         scene[i].bpm = 0;
+        memset(&trk[i], TRK_NONE, sizeof trk[i]);
     }
 }
 
@@ -260,11 +280,13 @@ static const preset_t PRE[] = {
     {"SNOW",     S_GLASS,  S_AIR,  -12, 3.5f, 0.000018f,0.000018f,0.7f,  0.007f, 0.3f, 0.15f, 2.20f, 1.01f},
     {"RIVER",    S_GLASS,  S_CREAM,  0, 2.4f, 0.00006f, 0.00004f, 0.8f,  0.004f, 0.0f, 0.4f, 0.69f, 0.98f},
     {"RAIN",     S_CREAM,  S_CFVA,   0, 2.0f, ATT,      REL,      0.4f,  0.009f, 0.1f, 0.8f, 1.31f, 1.32f},
+    {"LUMI",     W_SOFT,   W_SOFT,   0, 1.0f, ATT,      REL,      1.0f,  0.0f,   0.0f, 0.0f, 0.00f, 0.00f},   /* the voices are silent: cloud_frame is the sound */
     /* not in the list: the two the intro plays */
     {"GLASS",      S_GLASS,  S_GLASS,  0, 1.0f, ATT,      REL,      1.0f,  0.0f,   0.0f, 0.0f, 1.0f},
     {"AIR",        S_AIR,    S_AIR,    0, 1.0f, ATT,      REL,      1.0f,  0.0f,   0.0f, 0.0f, 1.0f},
 };
-#define NPRE 13u                             /* the ones PRESETS goes through */
+#define NPRE 14u
+#define PRE_LUMI 13u                             /* the ones PRESETS goes through */
 #define PRE_GLASS NPRE
 #define PRE_AIR (NPRE + 1u)
 static float lfo_pos, vib_mul = 1.0f;
@@ -335,7 +357,7 @@ static const struct { const char *name; uint8_t n; int8_t iv[5]; } CHTYPE[NCHTYP
     {"sus2", 4, {0, 2, 7, 12}},    {"sus4", 4, {0, 5, 7, 12}},
     {"add9", 4, {0, 4, 7, 14}},    {"m11", 5, {0, 3, 7, 10, 17}},
     {"6", 4, {0, 4, 7, 9}},        {"m", 4, {0, 3, 7, 12}},
-    {"maj", 4, {0, 4, 7, 12}},
+    {"maj", 4, {0, 4, 7, 12}},     {"m7b5", 4, {0, 3, 6, 10}},
 };
 
 static void chord_on(int32_t key)            /* degree | type << 8; < 0 = release */
@@ -346,9 +368,22 @@ static void chord_on(int32_t key)            /* degree | type << 8; < 0 = releas
                                               * keeps them sounding), or twenty voices pile up */
         if (vo[i].on && vo[i].rel < 0.0006f) vo[i].rel = 0.0006f;
     int32_t deg = key & 255, type = (key >> 8) & 31, acc = ch_acc(key);
-    for (int n = 0; n < CHTYPE[type].n; n++) {
-        int32_t note = scale_note(deg) + acc + CHTYPE[type].iv[n];
-        if (n == 0 && note < 57) note += 12;
+    /* the voicing: each tone goes to the octave nearest the last chord's middle, so the chords move by the smallest steps and
+     * the notes stay in one window; a ninth or eleventh keeps off its neighbours by sitting an octave up */
+    static float vc = 55.0f;
+    int32_t vnote[6], np = CHTYPE[type].n, lo = (int32_t)vc - 6, sum = 0;
+    for (int n = 0; n < np; n++) {
+        int32_t pc = scale_note(deg) + acc + CHTYPE[type].iv[n];
+        int32_t note = lo + (((pc - lo) % 12) + 12) % 12;
+        if (note < 46) note += 12;
+        for (int m = 0; m < n && CHTYPE[type].iv[n] >= 12; m++)      /* an extension: once up, away from the tone it would rub on */
+            if (note - vnote[m] < 3 && vnote[m] - note < 3) { note += 12; break; }
+        vnote[n] = note;
+        sum += note;
+    }
+    vc = fm_clampf((float)sum / (float)np, 51.0f, 60.0f);
+    for (int n = 0; n < np; n++) {
+        int32_t note = vnote[n];
         const preset_t *p = &PRE[st.pad];
         float top = p->a >= S_DREAM ? (float)SYNB[p->a - S_DREAM] + 24.0f : 86.0f;
         if (p->up > 0) top -= (float)p->up;                 /* the higher side too */
@@ -518,7 +553,7 @@ static float fill_read(float spb, uint32_t step, float x, uint32_t n16, float sr
     /* K kick, S snare, s soft snare, g ghost, r the snare twice */
     static const char *const F[NFILL] = {"K.S.gggsSsSSg.Ks", "KgKgSgKgKgKgSggS", "S.ggK.sKgKsgS.SS",
                                          "K.sSgsK.sSgsSsSS", "K..KS.g.ssSSrrrr"};
-    static const uint8_t KIT[NBREAKS][3] = {{0, 18, 3}, {6, 10, 2}, {2, 8, 8}, {2, 4, 5}, {0, 30, 7}};
+    static const uint8_t KIT[NBREAKS][3] = {{0, 18, 3}, {6, 10, 2}, {2, 8, 8}, {2, 4, 5}, {0, 30, 7}, {0, 4, 10}};
     uint32_t k = step % 16u;
     char c = F[fill_kind % NFILL][k];
     if (c == '.') return 0.0f;
@@ -535,48 +570,66 @@ static float fill_read(float spb, uint32_t step, float x, uint32_t n16, float sr
 
 /* ---- the bass, synthesised: line 0 hits with the break's kick, the others are two-bar lines on the chord ---- */
 static int32_t cur_chord = -1;
-#define NBASSL 5
+#define NBASSL 8
 static volatile uint8_t bass_sel[NALL], bass_vol = 70;
 static volatile uint8_t bass_pend[NALL];     /* the line picked; it takes over at the next bar (the screen shows this one) */
 static volatile int8_t bass_oct;             /* -1..1, OCT - / + on the BASS page */
 /* sixteenth, semitones over the root (99: the chord's third), length in sixteenths */
 typedef struct { uint8_t at; int8_t iv; uint8_t len; } bnote_t;
-static const bnote_t BLINE[NBREAKS][NBASSL - 1][9] = {
+/* the last three are drum and bass for any break: the two-step's kicks on 1 and the sixteenth before beat 3 (0 and 10 in each
+ * bar) carry the weight, the snare's 4 and 12 stay clear, and a rolling or a reese line under a fast break */
+#define DNB_LINES \
+    {{0,0,4}, {6,0,2}, {10,0,4}, {15,7,1}, {16,0,4}, {22,0,2}, {26,0,4}, {30,10,2}},                                        \
+    {{0,0,3}, {3,0,2}, {6,0,2}, {9,0,2}, {12,0,2}, {14,12,1}, {16,0,3}, {19,0,2}, {22,0,2}, {25,0,2}, {28,0,2}, {30,7,1}}, \
+    {{0,0,14}, {14,12,2}, {16,0,8}, {24,-2,6}, {30,12,2}}
+static const bnote_t BLINE[NBREAKS][NBASSL - 1][12] = {
     {   /* JUPITER */
         {{0,0,12}, {16,0,8}, {24,7,8}},
         {{0,0,3}, {3,0,3}, {10,7,4}, {16,0,3}, {19,99,3}, {26,10,4}},
         {{0,0,2}, {2,0,2}, {6,12,2}, {8,0,4}, {16,0,2}, {18,0,2}, {22,7,2}, {24,10,6}},
         {{0,0,2}, {4,12,2}, {10,0,3}, {14,7,2}, {16,0,2}, {20,12,2}, {26,10,2}, {30,7,2}},
+        DNB_LINES,
     },
     {   /* MARS */
         {{0,0,10}, {11,7,3}, {16,0,14}},
         {{0,0,3}, {3,0,3}, {10,99,4}, {14,7,2}, {16,0,6}, {24,-2,4}, {28,0,4}},
         {{0,0,2}, {3,12,2}, {6,0,4}, {12,7,4}, {16,0,3}, {20,99,2}, {23,7,3}, {26,10,2}, {28,12,4}},
         {{0,0,4}, {7,12,1}, {8,0,2}, {14,10,2}, {16,0,4}, {23,12,1}, {24,7,3}, {28,99,3}},
+        DNB_LINES,
     },
     {   /* VENUS */
         {{0,0,14}, {16,-5,8}, {24,-2,8}},
         {{0,0,6}, {7,0,3}, {12,7,4}, {18,10,4}, {23,7,3}, {28,99,4}},
         {{0,0,3}, {4,0,1}, {6,7,3}, {10,10,3}, {16,12,4}, {22,10,2}, {24,7,3}, {28,99,4}},
         {{0,0,2}, {6,0,2}, {8,12,2}, {14,0,2}, {16,0,2}, {22,7,2}, {24,12,2}, {30,10,2}},
+        DNB_LINES,
     },
     {   /* SATURN */
         {{0,0,16}, {16,7,6}, {24,0,8}},
         {{0,0,4}, {6,0,2}, {10,7,5}, {16,99,4}, {22,0,3}, {26,-2,6}},
         {{0,0,3}, {3,7,3}, {8,10,3}, {11,12,3}, {16,0,3}, {19,99,3}, {24,7,3}, {28,0,4}},
         {{0,0,3}, {8,12,2}, {11,12,2}, {16,0,3}, {24,7,2}, {27,10,2}, {30,12,2}},
+        DNB_LINES,
     },
     {   /* NEPTUNE */
         {{0,0,8}, {10,0,6}, {16,99,8}, {26,7,6}},
         {{0,0,3}, {3,0,5}, {11,12,3}, {16,0,3}, {19,10,5}, {27,7,5}},
         {{0,0,2}, {2,12,2}, {5,0,3}, {10,7,2}, {13,10,3}, {16,0,2}, {18,12,2}, {21,99,3}, {26,7,6}},
         {{0,0,2}, {6,12,2}, {10,0,2}, {12,0,2}, {16,0,2}, {22,12,2}, {26,7,2}, {28,10,4}},
+        DNB_LINES,
+    },
+    {   /* URANUS */
+        {{0,0,8}, {8,0,8}, {16,7,8}, {24,0,6}},
+        {{0,0,4}, {6,0,2}, {10,0,3}, {16,0,4}, {20,10,3}, {26,7,4}},
+        {{0,0,2}, {4,0,2}, {7,12,2}, {10,7,2}, {16,0,2}, {20,0,2}, {23,12,2}, {26,10,3}},
+        {{0,0,3}, {6,12,1}, {7,0,2}, {12,0,2}, {16,0,3}, {22,12,1}, {23,7,2}, {28,10,3}},
+        DNB_LINES,
     },
 };
 static float bass_frame(float spb)
 {
     /* where each break has its kick, a bit a sixteenth; a user's break: the quarters */
-    static const uint32_t KICKS[NBREAKS] = {0x01010001u, 0x10410041u, 0x0405u, 0x0C05u, 0x15551555u};
+    static const uint32_t KICKS[NBREAKS] = {0x01010001u, 0x10410041u, 0x0405u, 0x0C05u, 0x15551555u, 0x00010081u};
     static float env, target, ph, inc = 0.0017f, to = 0.0017f;
     static int32_t left, seen = -1, deg, type;
     static int32_t bacc;
@@ -591,6 +644,23 @@ static float bass_frame(float spb)
     }
     uint32_t line = bass_sel[st.scn] % NBASSL;
     int32_t root = 26 + (scale_note(deg) + bacc - 26) % 12 + 12 * bass_oct;             /* D1 .. Db2, an octave either way */
+    {                                        /* the tracker: a written row plays its own note; the engine keeps the others */
+        static int32_t tseen = -1;
+        int32_t tat = (int32_t)(uint32_t)(song >> 32), row = tat & (TRK_ROWS - 1);
+        const trk_t *t = &trk[st.scn];
+        if (st.playing && tat != tseen) {
+            tseen = tat;
+            if (t->bas[row] != TRK_NONE) {
+                int32_t len = 1;
+                while (len < 16 && t->bas[(row + len) & (TRK_ROWS - 1)] == TRK_NONE) len++;
+                to = 440.0f * fm_exp2f((float)(root + t->bas[row] - 69) / 12.0f) / SR;
+                if (left <= 0) inc = to;
+                left = (int32_t)((float)len * spb * 0.96f);
+                target = 1.0f;
+                seen = tat;                  /* the engine's own note on this sixteenth stays quiet */
+            }
+        }
+    }
     if (!st.playing) { seen = -1; left = 0; target = 0.0f; }
     else if (!line) {
         int32_t at = (int32_t)(uint32_t)(song >> 32);
@@ -603,12 +673,13 @@ static float bass_frame(float spb)
             }
         }
         target = flush(target * 0.99985f);
+        if (left > 0) { target = 1.0f; left--; }                  /* a tracker note holds its length */
     } else {
         int32_t at = (int32_t)(uint32_t)(song >> 32);
         if (at != seen) {
             seen = at;
             const bnote_t *n = BLINE[st.scn % NBREAKS][line - 1u];
-            for (int i = 0; i < 9; i++)
+            for (int i = 0; i < 12; i++)
                 if (n[i].len && n[i].at == (uint32_t)at % 32u) {
                     int iv = n[i].iv == 99 ? CHTYPE[type].iv[1] : n[i].iv;
                     to = 440.0f * fm_exp2f((float)(root + iv - 69) / 12.0f) / SR;
@@ -681,7 +752,9 @@ static float break_frame(float spb)
     static uint32_t seen = ~0u, now, prev;
     static uint8_t now_rev, prev_rev;
     if (fill_on) return fill_read(spb, step, x, n16, src);
-    if (step != seen) { seen = step; prev = now % n16; prev_rev = now_rev; now = vary_pick(step, n16); now_rev = vary_rev; }
+    if (step != seen) { seen = step; prev = now % n16; prev_rev = now_rev; now = vary_pick(step, n16); now_rev = vary_rev;
+        int8_t tb = trk[st.scn].brk[clock & (TRK_ROWS - 1)];
+        if (tb != TRK_NONE) { now = (uint32_t)tb * n16 / 16u; now_rev = 0; } }
     brk_src = (uint8_t)(now % n16);
     brk_key = (uint8_t)(now % n16 * 16u / n16);      /* where it is read from, jumps and all */
     float b = read_way((float)(now % n16) * src, src, x, now_rev);
@@ -733,6 +806,67 @@ static float shots_frame(void)
             out += sh[i].b * sh[i].g;
     }
     return out;
+}
+
+/* ---- the cymbal (the FX page's, where HALF was): a crash on every eighth (the even sixteenths), each hit cutting the one before
+ * (one tracker channel), a quieter roll of sixteenths on the last beat of the first bar of each step, and a pan that moves one
+ * notch per hit, left to right and back (15 positions) ---- */
+#define CYM_V 2
+static struct { adpcm_t ad; uint32_t n, len; float g, a; uint8_t on; } cym[CYM_V];
+static void cymbal_frame(float spb, float gain, float *l, float *r)
+{
+    (void)spb;
+    static int32_t seen = -1;
+    static uint32_t next, hit;
+    int32_t at = (int32_t)(uint32_t)(song >> 32);
+    if (!st.playing) { seen = -1; hit = 0; }
+    else if (at != seen) {
+        seen = at;
+        uint32_t row = (uint32_t)at & 31u;
+        int roll = row >= 13u && row <= 15u;
+        if (gain > 0.02f && ((row & 1u) == 0u || roll)) {
+            for (int v = 0; v < CYM_V; v++)          /* the new hit cuts the old one, with a short fade */
+                if (cym[v].on && cym[v].len > cym[v].n + 330u) cym[v].len = cym[v].n + 330u;
+            uint32_t m = hit % 28u, p = m < 14u ? m : 28u - m;      /* 0..14..0 */
+            cym[next].ad = (adpcm_t){0, 0, 0}; cym[next].n = 0; cym[next].on = 1;
+            cym[next].len = CYMBAL_LEN;
+            cym[next].g = roll ? 0.55f : 1.0f;
+            cym[next].a = (float)(p + 1u) * (0.25f / 16.0f);        /* 0 .. a quarter turn, left .. right */
+            next = (next + 1u) % CYM_V;
+            hit++;
+        }
+    }
+    float xl = 0.0f, xr = 0.0f;
+    for (int v = 0; v < CYM_V; v++) {
+        if (!cym[v].on) continue;
+        float f = (float)ad_next(&cym[v].ad, smp_cymbal) / 32768.0f;
+        if (cym[v].n + 330u >= cym[v].len) f *= (float)(cym[v].len - cym[v].n) * (1.0f / 330.0f);
+        f *= cym[v].g;
+        xl += f * fm_sin_turns(0.25f - cym[v].a);
+        xr += f * fm_sin_turns(cym[v].a);
+        if (++cym[v].n >= cym[v].len || cym[v].n >= CYMBAL_LEN) cym[v].on = 0;
+    }
+    *l = xl * gain * 0.34f;
+    *r = xr * gain * 0.34f;
+}
+
+/* ---- the pad that is a whole cloud (preset LUMI): the recorded loop, at its own pitch, whatever the chord, fading in with the first
+ * chord and out with the last. 11025 Hz, two frames to a sample ---- */
+static struct { adpcm_t ad; float a, b, env; uint8_t odd, ready; } cloud;
+static float cloud_frame(int on)
+{
+    cloud.env += ((on ? 1.0f : 0.0f) - cloud.env) * 0.00012f;
+    if (!on && cloud.env < 0.001f) { cloud.env = 0.0f; return 0.0f; }
+    float out;
+    if ((cloud.odd ^= 1u)) {
+        if (!cloud.ready || cloud.ad.pos >= CLOUD_LEN)       /* the start, and the loop: the decoder in the state the data expect */
+            cloud.ad = (adpcm_t){CLOUD_P0, CLOUD_I0, 0}, cloud.ready = 1;
+        cloud.a = cloud.b;
+        cloud.b = (float)ad_next(&cloud.ad, smp_cloud) / 32768.0f;
+        out = 0.5f * (cloud.a + cloud.b);
+    } else
+        out = cloud.b;
+    return out * cloud.env * 2.1f;                          /* as loud as the other pads: the loop is a whole cloud, the others one note */
 }
 
 /* ---- EQ (EDIT page): low, mid, high for the break and for the pads. 0..100, 50 = flat (the sound untouched),
@@ -855,7 +989,13 @@ static void engine_frame(float *outl, float *outr)
     if (want < 0 && st.playing && st.seq_on) {
         const scene_t *sc = &scene[st.scn];
         int32_t step = (int32_t)(uint32_t)(song >> 37) % NSTEPS;      /* each step: 2 bars */
-        if (sc->prog[step] >= 0) want = sc->prog[step] | (int32_t)sc->type[step] << 8;
+        if (sc->prog[step] >= 0) {
+            int32_t deg = sc->prog[step], row = (int32_t)(uint32_t)(song >> 32) & (TRK_ROWS - 1);
+            for (int j = row; j >= 0; j--)                    /* the tracker: from a written row, another chord */
+                if (trk[st.scn].pad[j] != TRK_NONE) { deg += trk[st.scn].pad[j]; break; }
+            deg = deg < 0 ? 0 : deg > 20 ? 20 : deg;
+            want = deg | (int32_t)sc->type[step] << 8 | (sc->acc[step] > 0 ? CH_SHARP : sc->acc[step] < 0 ? CH_FLAT : 0);
+        }
         tag = want < 0 ? -1 : want | (step + 1) << 16;
     }
     if (tag != cur_chord) { cur_chord = tag; chord_on(want); }
@@ -922,6 +1062,9 @@ static void engine_frame(float *outl, float *outr)
         k *= 1.0f - sweep * (0.5f - 0.5f * fm_sin_turns(FRAC(at + 0.25f)));
         if (k < 0.012f) k = 0.012f;
     }
+    float cd = cloud_frame(st.pad == PRE_LUMI && cur_chord >= 0);
+    pl += cd;
+    pr += cd;
     fl += (pl - fl) * k;
     fr += (pr - fr) * k;
     static float dl, dr;                         /* above 50, COLOR also lifts the treble */
@@ -932,7 +1075,7 @@ static void engine_frame(float *outl, float *outr)
     float ab = fm_fabsf(b);
     duck_env += (ab - duck_env) * (ab > duck_env ? 0.01f : 0.0008f);
     float duck = 1.0f - fm_clampf(fm_clampf(duck_env, 0.0f, 0.45f) * pump, 0.0f, 0.9f);
-    float g = (float)st.pad_vol * 0.0011f * duck;
+    float g = (float)st.pad_vol * 0.0011f * 1.585f * duck;       /* +4 dB: the pads sit low, under the break */
     pl = tl * g * (1.0f - trem * (0.5f + 0.5f * lfo));       /* both sides breathe together */
     pr = tr * g * (1.0f - trem * (0.5f + 0.5f * lfo));
     float sl = shots_frame() * 0.4f, sr = sl;    /* their own channel on FX and EDIT, never ducked */
@@ -992,7 +1135,10 @@ static void engine_frame(float *outl, float *outr)
     float wet2[2];
     PLAT_FAR(reverb)(rl, rr, fb, damp, wet2);
     float wl = wet2[0], wr = wet2[1];
-    float l = bl + pl + ql + sl + e * 0.7f + wl * wet, r = br + pr + qr + sr + e * 0.7f + wr * wet;
+    float cg = 0.0f, cl = 0.0f, cr = 0.0f;
+    for (int i = 0; i < NT; i++) if (fxg[i][FX_CYMBAL] > cg) cg = fxg[i][FX_CYMBAL];
+    cymbal_frame(spb, cg, &cl, &cr);
+    float l = bl + pl + ql + sl + e * 0.7f + wl * wet + cl, r = br + pr + qr + sr + e * 0.7f + wr * wet + cr;
     *outl = l / (1.0f + 0.25f * fm_fabsf(l));
     *outr = r / (1.0f + 0.25f * fm_fabsf(r));
     if (st.playing) {

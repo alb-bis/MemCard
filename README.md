@@ -18,7 +18,7 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | Control | Function |
 | --- | --- |
 | Key lights | BREAK, while playing: the white key of the slice sounding |
-| PRESETS | BREAK: scene. PAD: pad sound (Cloud, Moss, Lagoon, Breeze, Ocean, Mist, Dune, Cascade, Moon, Meadow, Snow, River, Rain) |
+| PRESETS | BREAK: scene. PAD: pad sound (Cloud, Moss, Lagoon, Breeze, Ocean, Mist, Dune, Cascade, Moon, Meadow, Snow, River, Rain, Lumi: a recorded loop of a whole D-minor cloud, played at its own pitch whatever the chord) |
 | PLAY | Start and stop |
 | REC | Counts one bar in on the gems, then records what you play into a 2-bar loop; again stops. SEL + REC undoes the last take, once more empties the loop |
 | ARP | HOLD: a chord stays on after its key, also while you go to BREAK; its own key, or ARP again, lets it go |
@@ -30,11 +30,12 @@ Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, bu
 | Fills | BREAK or BASS: SELECT asks for one of five one-bar fills, played from the next bar on the same break. PRESETS in BREAK while playing: a fill, then the new break at the same tempo |
 | Header | The life bar is the battery (green, yellow, red; blue on USB). Each HOME page has its colour: PAD mint, BASS gold |
 | Screen | The slice sounding is lit in the wave; the card lights on the beat; each break has its own sky; a padlock shows ARP hold |
-| BREAK and PAD: black keys | Effects and voices (one-shots); SEL + first two: FX 49, FX 53. A second press stops a sound |
+| BREAK and PAD: black keys | Effects and voices (one-shots), one per key. A second press stops a sound |
 | K1-K4 | Break level, pad level, space, BPM |
 | PAD: white keys | Play the chord of the key's own note (Bb on the B key: D minor) |
 | PAD: SELECT | Chord type: m7 (the start), M7, m9, M9, 7, 9, sus2, sus4, add9, m11, 6, m, maj |
 | SEQ | Pad steps. SEQ again starts / stops the sequence (off by default, PLAY stops it); HOME leaves: black keys 1-4 pick a step, white keys put a chord in it, SELECT sets its type, REC clears it |
+| SEL (alone) | Tracker: two bars in 32 rows, played again at every step, with a wave over each of its three channels. SELECT picks the row; K1 writes the break's slice (S0..SF), K2 the bass note (semitones from the chord's root), K3 the pad chord (degrees from the step's chord, from that row on); a turn below the lowest goes back to the engine, REC clears the row, K4 is the tempo. Empty rows play as before. SEL or HOME leaves |
 | FX | Effects page (below) |
 | ENV | The pad's shape: K1 attack, K2 release, K3 tone, K4 pump (how much it ducks under the break). 50 = as the preset |
 | LFO | The pad's movement: K1 wobble, K2 tremolo, K3 rate (50 = the preset's, else in time), K4 sweep (0 = off). A new pad resets ENV and LFO; SAVE keeps them |
@@ -61,9 +62,9 @@ Changing the tempo never changes the pitch of the break: it plays at its own spe
 
 After Nightporter's. SELECT picks BREAK, PAD, BASS, FX (the black keys' sounds) or ALL. The 27 keys are 26 effects and, last, CLEAR; a tap latches, a hold
 is momentary. K1-K4: chorus, reverb, delay, drive amounts. In key order: chorus, flanger, phaser, drive, crush, reverb,
-delay, lowpass, hipass, gate 8, gate 16, pump, tremolo, autopan, vibrato, wah, sweep, freeze, half, radio, roll 8,
-roll 16, reverse, tape stop, gate 3, mute. FREEZE (the reverb tail held) and HALF (half speed) take the places of
-Nightporter's ring modulator and fuzz.
+delay, lowpass, hipass, gate 8, gate 16, pump, tremolo, autopan, vibrato, wah, sweep, freeze, cymbal, radio, roll 8,
+roll 16, reverse, tape stop, gate 3, mute. FREEZE (the reverb tail held) and CYMBAL take the places of
+Nightporter's ring modulator and fuzz. CYMBAL is a crash on every eighth, a roll of sixteenths on the last beat of each step's first bar, panned one notch a hit from side to side.
 
 ## User breaks
 

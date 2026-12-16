@@ -7,7 +7,7 @@
 #define APP_NAME "MEMCARD"
 #define APP_SPLASH_RGB RGB(150, 120, 230)
 #define APP_BLOCK 256u
-#define APP_VERSION "0.9.3c"
+#define APP_VERSION "0.9.4"
 #define APP_SPLASH                        /* a plain screen until the app's own intro, which has sound */
 void app_splash(void);
 

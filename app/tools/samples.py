@@ -42,14 +42,14 @@ PADS = [("DREAM", "pads/Dream_Pad_01_single_note.wav", 3.5, 57), ("CREAM", "pads
 # breaks: name, file, length in sixteenths
 BREAKS = [("JUPITER", "breaks/Frantic_180.wav", 32), ("MARS", "breaks/Flower_Gated_161.wav", 32),
           ("VENUS", "breaks/Amen_Remake_120.wav", 16), ("SATURN", "breaks/Amen_Bar_Dolfeus_137.wav", 16),
-          ("NEPTUNE", "breaks/Obsidian_168.wav", 32)]
+          ("NEPTUNE", "breaks/Obsidian_168.wav", 32),
+          ("URANUS", "breaks/Stunn18_189.wav", 32)]
 # one-shots on the black keys (BREAK and PAD), left to right: effects, then voices (11025 Hz, 2.85 s at most)
 SHOT_SR, SHOT_SECS = 11025, 2.85
 SHOTS = [("JUNGLE ROLL", "fx/Jungle_FX_Roll.wav"), ("SUB DROP", "fx/Sub_Drop.wav"), ("WATER SPIN", "fx/Blue_Water_Spin.wav"),
          ("FX 47", "fx/FX_47.wav"), ("FX 39", "fx/FX_39.wav"), ("RISE", "vox/Rise_Vox_female.wav"),
          ("SOUL", "vox/Soul_Vox_female.wav"), ("HEAVEN", "vox/Heaven_Vox_female.wav"), ("DREAM VOX", "vox/Dream_Vox_female.wav"),
-         ("SOVEREIGN", "vox/Sovreign_Vox_female.wav"), ("WHAT YA GONNA", "vox/What_Ya_Gonna_Vox_female.wav"),
-         ("FX 49", "fx/FX_49.wav"), ("FX 53", "fx/FX_53.wav")]      # SEL + the first two black keys
+         ("SOVEREIGN", "vox/Sovreign_Vox_female.wav"), ("WHAT YA GONNA", "vox/What_Ya_Gonna_Vox_female.wav")]
 
 def shot(path):
     x = load(path, sr=SHOT_SR)
@@ -79,5 +79,32 @@ for i, (name, f) in enumerate(SHOTS):
 out.append("#define NSHOTS %du\n" % len(SHOTS))
 out.append("static const struct { const char *name; const uint8_t *d; uint32_t len; } SHOTS[NSHOTS] = {%s};\n"
            % ",".join('{"%s",smp_shot%d,%du}' % (n, i, lens[i]) for i, (n, _) in enumerate(SHOTS)))
+# the cymbal on the FX page: the whole crash, mono 22050 Hz, its last 20 ms faded
+cym = load(ROOT / "fx/D4CYMB38.wav")
+for i in range(441):
+    cym[len(cym) - 1 - i] = cym[len(cym) - 1 - i] * i // 441
+out.append(table("smp_cymbal", encode(cym)))
+out.append("#define CYMBAL_LEN %du\n" % len(cym))
+# the pad that is a whole cloud (preset LUMI): a seamless 3.9 s loop at 11025 Hz. The decoder is not reset at the loop point but set to the state
+# the encoder had when it began the loop's second pass (the first pass only brings it there): CLOUD_P0, CLOUD_I0
+cloud = load(ROOT / "loops/Pad22_loop.wav", sr=11025)
+cloud = cloud[:len(cloud) // 2 * 2]
+
+def encode_from(x, pred, idx):
+    out = bytearray((len(x) + 1) // 2)
+    for i, v in enumerate(x):
+        step = STEP[idx]; d = v - pred; code = 0
+        if d < 0: code, d = 8, -d
+        q = min(7, d * 4 // step); code |= q
+        diff = (step >> 3) + (step if q & 4 else 0) + (step >> 1 if q & 2 else 0) + (step >> 2 if q & 1 else 0)
+        pred = max(-32768, min(32767, pred - diff if code & 8 else pred + diff))
+        idx = max(0, min(88, idx + IDX[q]))
+        out[i >> 1] |= code << (4 * (i & 1))
+    return out, pred, idx
+
+_, p0, i0 = encode_from(cloud, 0, 0)
+data, _, _ = encode_from(cloud, p0, i0)
+out.append(table("smp_cloud", data))
+out.append("#define CLOUD_LEN %du\n#define CLOUD_P0 %d\n#define CLOUD_I0 %d\n" % (len(cloud), p0, i0))
 pathlib.Path(sys.argv[1]).write_text("".join(out))
 print("samples: %d KB" % (total // 1024))

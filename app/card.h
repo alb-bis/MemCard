@@ -190,7 +190,7 @@ static void dragon(uint32_t ms, const int *haze)
 }
 
 /* each break, named after a planet, tints its sky */
-static const uint8_t TINT[5][3] = {{232, 150, 84}, {232, 74, 62}, {244, 204, 96}, {190, 170, 112}, {44, 112, 240}};
+static const uint8_t TINT[6][3] = {{232, 150, 84}, {232, 74, 62}, {244, 204, 96}, {190, 170, 112}, {44, 112, 240}, {92, 214, 196}};
 
 static void sky_render(uint32_t ms, float hour)
 {
@@ -206,7 +206,7 @@ static void sky_render(uint32_t ms, float hour)
         mt[k] = mixi(a->mount[k], b->mount[k], w);
         cl[k] = mixi(a->cloud[k], b->cloud[k], w);
     }
-    if (sky_scene >= 0 && sky_scene < 5) {
+    if (sky_scene >= 0 && sky_scene < 6) {
         for (int k = 0; k < 3; k++) {
             for (int i = 0; i < 6; i++) col[i][k] = mixi(col[i][k], TINT[sky_scene][k] * (3 + i) / 8, 84);
             mt[k] = mixi(mt[k], TINT[sky_scene][k] / 3, 70);
