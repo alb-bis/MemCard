@@ -83,11 +83,6 @@ GitHub Actions builds the firmware on every push (`.github/workflows/build.yml`)
     python3 base/tools/build.py app --host
     app/build/host/memcard_host app/tests/demo.txt OUTPUT_FOLDER
 
-## To verify
-
-- CPU load, reverb, number of voices and stereo on the FM-1.
-- Memory: see the last build log.
-
 ## Audio sketch
 
 `python3 sketch/demo.py` writes `build/demo.wav` (needs ffmpeg, numpy, scipy).
