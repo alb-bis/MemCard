@@ -70,8 +70,10 @@ static void intro_name(uint32_t ms)
             cv_rect(120 - w / 2, o + 44 + i * 4, w, i > 4 ? 2 : 4, mixc(black, sun, k - i * 10));
         }
         big_text(120 - (7 * 6 * 5 - 5) / 2, o + 100, "MEMCARD", 5, mixc(black, ink, k));
+        const char *tl = "AN AMBIENT JUNGLE MACHINE";
+        ps_text((240 - ps_w(&FONT_XS, tl)) / 2, o + 144, &FONT_XS, tl, mixc(black, ink, k));
         const char *v = "v" APP_VERSION;
-        ps_text((240 - ps_w(&FONT_S, v)) / 2, o + 158, &FONT_S, v, mixc(black, sun, k));
+        ps_text((240 - ps_w(&FONT_S, v)) / 2, o + 170, &FONT_S, v, mixc(black, sun, k));
         ps_text((240 - ps_w(&FONT_XS, "by alb:bis")) / 2, o + 206, &FONT_XS, "by alb:bis", mixc(black, soft, k));
         cv_blit(0, 120u * (uint32_t)band);
     }
