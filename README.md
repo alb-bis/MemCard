@@ -4,7 +4,7 @@ Version **0.9.5b** (`APP_VERSION` in `app/app.h`): shown in the intro and on the
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
-Status: prototype. It runs in the fm1-base simulator and builds for the FM-1, but has **not been tried on a real device yet**.
+Status: prototype. It runs in the fm1-base simulator, builds for the FM-1 and has been tried on a real FM-1.
 
 ## Idea
 
@@ -68,7 +68,7 @@ Nightporter's ring modulator and fuzz. CYMBAL is a crash on every eighth, a roll
 ## User breaks
 
 6 slots of up to 3.3 s each, loaded over USB with the page in `web/` (Chrome or Edge, with playback stopped).
-The page has to be served over https or from localhost. Not yet tried with an FM-1.
+The page has to be served over https or from localhost. Loading over USB not yet tried with an FM-1.
 `web/companion.js` and `web/fm1ports.js` come from fm1-base (MPL-2.0).
 
 ## Building
