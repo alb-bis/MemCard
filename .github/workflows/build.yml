@@ -34,13 +34,10 @@ jobs:
       - name: JieLi toolchain and SDK files
         run: base/tools/setup_toolchain.sh --only jieli,ac79-sdk
 
-      - name: Build
-        run: base/.venv/bin/python base/tools/build.py app
-
-      - name: Name the package after the version (app/app.h)
+      - name: Build (release identity, version from app/app.h)
         run: |
           v=$(sed -n 's/^#define APP_VERSION "\(.*\)"/\1/p' app/app.h)
-          mv app/build/memcard.fwsc "app/build/memcard-$v.fwsc"
+          base/.venv/bin/python base/tools/build.py app --release "$v"
 
       - uses: actions/upload-artifact@v4
         with:
