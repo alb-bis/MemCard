@@ -11,5 +11,6 @@
   ],
   "sounds": "CC0: see samples/CREDITS.md",
   "verify": "hub-54a21893",
-  "image": "docs/img/memcard-intro.png"
+  "image": "docs/img/memcard-intro.png",
+  "video": "https://raw.githubusercontent.com/alb-bis/memcard/main/docs/memcard-reel.mp4"
 }
