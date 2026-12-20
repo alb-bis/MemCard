@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MemCard: cheat sheet</title>
+<style>
+  @page { size: A4; margin: 10mm; }
+  :root { --bg: #0c1718; --card: #12262a; --ink: #e4efec; --dim: #8fb0ab; --acc: #9fd8c0; --acc2: #d9a85b; }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body { margin: 0 auto; max-width: 1100px; padding: 24px 22px 28px; background: var(--bg); color: var(--ink);
+         font: 14px/1.42 "Jost", "Segoe UI", system-ui, -apple-system, Helvetica, Arial, sans-serif; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+           border-bottom: 1px solid #25464b; padding-bottom: 10px; margin-bottom: 16px; }
+  h1 { margin: 0; font-size: 30px; letter-spacing: .04em; color: var(--acc); font-weight: 600; }
+  header p { margin: 0; color: var(--dim); font-size: 13px; }
+  .grid { column-count: 3; column-gap: 12px; }
+  section { display: inline-block; width: 100%; margin: 0 0 12px; background: var(--card); border: 1px solid #1f3d42; border-radius: 8px; padding: 10px 12px 11px; break-inside: avoid; }
+  h2 { margin: 0 0 6px; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--acc2); font-weight: 600; }
+  dl { margin: 0; }
+  dt { display: inline; font-weight: 600; color: var(--acc); }
+  dd { display: inline; margin: 0; }
+  dd::after { content: ""; display: block; margin-bottom: 4px; }
+  dt::after { content: "  "; }
+  .k { font-weight: 600; color: var(--ink); }
+  .note { color: var(--dim); font-size: 12.5px; }
+  footer { margin-top: 14px; color: var(--dim); font-size: 12px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  a { color: var(--acc); }
+  @media (max-width: 860px) { .grid { column-count: 2; } }
+  @media (max-width: 560px) { .grid { column-count: 1; } }
+  @media print {
+    html, body { background: #fff; color: #111; }
+    body { padding: 0; max-width: none; font-size: 10.6px; line-height: 1.32; }
+    h1 { color: #1f6b55; font-size: 24px; }
+    header { border-color: #bbb; margin-bottom: 8px; padding-bottom: 6px; }
+    header p, .note, footer { color: #555; }
+    section { background: #fff; border: 1px solid #bbb; padding: 6px 8px 6px; }
+    .grid { column-gap: 8px; }
+    section { margin-bottom: 8px; }
+    h2 { color: #8a5a10; margin-bottom: 4px; }
+    dt { color: #1f6b55; }
+    .k { color: #111; }
+    a { color: #1f6b55; }
+    dd::after { margin-bottom: 2px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>MEMCARD</h1>
+  <p>Cheat sheet for the M-VAVE FM-1 firmware. Dreamy PS1-style pads and light breaks, atmospheric and soft.</p>
+</header>
+<div class="grid">
+<section>
+  <h2>Start</h2>
+  <dl>
+    <dt>PLAY</dt><dd>Start and stop.</dd>
+    <dt>HOME</dt><dd>Cycles BREAK (at power-on), PAD &amp; KEYS, BASS.</dd>
+    <dt>K1-K4</dt><dd>Break level, pad level, space, BPM.</dd>
+    <dt>PRESETS</dt><dd>BREAK: the break (a menu; while playing it comes in with a fill at the next bar line). PAD &amp; KEYS: a pad or a Key voice.</dd>
+    <dt>ALGORITHM</dt><dd>Break variations: 0 is as recorded, higher takes more pieces from farther away and plays some backwards.</dd>
+    <dt>SAVE</dt><dd>Keeps steps, tracker, bass line, loop, voice, ARP and mix over power-off.</dd>
+    <dt>GLO</dt><dd>A four-page guide, then the CPU figures. GLO turns the page, HOME leaves.</dd>
+  </dl>
+</section>
+<section>
+  <h2>BREAK</h2>
+  <dl>
+    <dt>White keys</dt><dd>16 slices. Hold one: K1 length, K2 pitch, K3 mode (loop, ping-pong, reverse, one shot), K4 decay.</dd>
+    <dt>Black keys</dt><dd>Effects and voices, one-shots, one per key. A second press stops the sound.</dd>
+    <dt>Fills</dt><dd>SELECT asks for one of five one-bar fills, played from the next bar on the same break.</dd>
+  </dl>
+</section>
+<section>
+  <h2>PAD &amp; KEYS</h2>
+  <dl>
+    <dt>White keys</dt><dd>Play the chord of the key&#x27;s own note (Bb on the B key: D minor). With a Key voice: the single note.</dd>
+    <dt>SELECT</dt><dd>Chord type: m7 (the start), M7, m9, M9, 7, 9, sus2, sus4, add9, m11, 6, m, maj.</dd>
+    <dt>OCT - / +</dt><dd>Pad octave, -1 to +1.</dd>
+    <dt>ARP, on a pad</dt><dd>HOLD: a chord stays on after its key. Its own key, or ARP again, lets it go.</dd>
+    <dt>ARP, on a Key</dt><dd>Arpeggiator, up and down: once ARP 8, twice ARP 16, three times ARP 32, again off.</dd>
+    <dt>Voices</dt><dd>Pads: Cloud, Moss, Lagoon, Breeze, Ocean, Mist, Dune, Cascade, Moon, Meadow, Snow, River, Rain, Lumi. Keys: Felt, Aurora, Halo, Mirage, Lullaby, Grand.</dd>
+  </dl>
+</section>
+<section>
+  <h2>BASS</h2>
+  <dl>
+    <dt>PRESETS</dt><dd>One of five lines of the break: STRAIGHT hits with the kick; DEEP, SYNCO, ROLL and BOUNCE follow the chord.</dd>
+    <dt>K2</dt><dd>Bass volume.</dd>
+    <dt>White keys</dt><dd>Its chords.</dd>
+    <dt>Key lights</dt><dd>The notes the bass plays.</dd>
+  </dl>
+</section>
+<section>
+  <h2>REC</h2>
+  <dl>
+    <dt>Press</dt><dd>Counts one bar in on the gems, then records what you play into a 2-bar loop. Again: stop.</dd>
+    <dt>SEL + REC</dt><dd>Undoes the last take. Once more: empties the loop.</dd>
+    <dt>Layers</dt><dd>A recorded chord keeps the pad it was played with. Recording over it with another pad adds a layer.</dd>
+  </dl>
+</section>
+<section>
+  <h2>SEQ</h2>
+  <dl>
+    <dt>SEQ</dt><dd>Pad steps. SEQ again starts and stops the sequence (off by default; PLAY stops it).</dd>
+    <dt>In SEQ</dt><dd>Black keys 1-4 pick a step, white keys put a chord in it, SELECT sets its type, REC clears it. HOME leaves.</dd>
+  </dl>
+  <h2 style="margin-top:8px">SEL alone: tracker</h2>
+  <dl>
+    <dt>Rows</dt><dd>Two bars in 32 rows, played again at every step. SELECT picks the row.</dd>
+    <dt>K1</dt><dd>Writes the break&#x27;s slice (S0..SF).</dd>
+    <dt>K2</dt><dd>Bass note, in semitones from the chord&#x27;s root.</dd>
+    <dt>K3</dt><dd>Pad chord, in degrees from the step&#x27;s chord.</dd>
+    <dt>K4</dt><dd>Tempo.</dd>
+    <dt>REC</dt><dd>Clears the row. SEL or HOME leaves.</dd>
+  </dl>
+</section>
+<section>
+  <h2>ENV, LFO, EDIT</h2>
+  <dl>
+    <dt>ENV</dt><dd>The pad&#x27;s shape: K1 attack, K2 release, K3 tone, K4 pump (how much it ducks under the break). 50 is as the preset.</dd>
+    <dt>LFO</dt><dd>The pad&#x27;s movement: K1 wobble, K2 tremolo, K3 rate, K4 sweep (0 is off).</dd>
+    <dt>EDIT</dt><dd>EQ. SELECT picks BREAK, PAD, BASS, FX or ALL. K1 low, K2 mid, K3 high. 50 is flat.</dd>
+    <dt>SEL + K1-K4</dt><dd>DJ filter of the break, DJ filter of the pads (middle off, left low-pass, right high-pass), colour, motion.</dd>
+  </dl>
+</section>
+<section>
+  <h2>FX</h2>
+  <dl>
+    <dt>Keys</dt><dd>26 effects and CLEAR. A tap latches, a hold is momentary.</dd>
+    <dt>SELECT</dt><dd>BREAK, PAD, BASS, FX (the black keys&#x27; sounds) or ALL.</dd>
+    <dt>K1-K4</dt><dd>Chorus, reverb, delay and drive amounts.</dd>
+    <dt>Order</dt><dd>Chorus, flanger, phaser, drive, crush, reverb, delay, lowpass, hipass, gate 8, gate 16, pump, tremolo, autopan, vibrato, wah, sweep, freeze, cymbal, radio, roll 8, roll 16, reverse, tape stop, gate 3, mute.</dd>
+  </dl>
+</section>
+<section>
+  <h2>Good to know</h2>
+  <dl>
+    <dt>Breaks</dt><dd>The break changes only the sound of the break. Chord steps, tracker, bass line, tempo and space stay yours across breaks.</dd>
+    <dt>Tempo</dt><dd>Changing it never changes the pitch of the break.</dd>
+    <dt>Your breaks</dt><dd>6 slots of up to 3.3 s, loaded over USB with the page in web/ (Chrome or Edge, with playback stopped).</dd>
+  </dl>
+</section>
+</div>
+<footer>
+  <span>MemCard by alb:bis, built on fm1-base.</span>
+  <span><a href="https://github.com/alb-bis/memcard">github.com/alb-bis/memcard</a></span>
+</footer>
+</body>
+</html>
