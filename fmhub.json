@@ -12,6 +12,8 @@
   "sounds": "CC0: see samples/CREDITS.md",
   "verify": "hub-54a21893",
   "image": "docs/img/memcard-intro.png",
-  "video": "https://raw.githubusercontent.com/alb-bis/memcard/main/docs/memcard-reel.mp4",
-  "cheat": "https://alb-bis.github.io/memcard/cheatsheet.html"
+  "video": "https://raw.githubusercontent.com/alb-bis/MemCard/main/docs/memcard-reel.mp4",
+  "cheat": "https://alb-bis.github.io/MemCard/cheatsheet.html",
+  "play": "https://alb-bis.github.io/MemCard/play/",
+  "editor": "https://alb-bis.github.io/MemCard/editor/"
 }
