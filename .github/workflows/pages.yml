@@ -1,0 +1,92 @@
+# The site on GitHub Pages: the browser emulator (the firmware compiled to WebAssembly, fm1-base's build.py --web) under
+# play/, and docs/ (the cheat sheet, the pictures, the reel) at the root. The Firmware Hub's play key points at play/.
+# The build runs on every push to main and on a branch called emu-test; only main deploys.
+# Needs Settings > Pages > Source: "GitHub Actions" once.
+name: pages
+
+on:
+  push:
+    branches: [main, emu-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d   # v10.4.0
+
+      - name: ffmpeg (for the samples)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Python packages (uv.lock)
+        working-directory: base
+        run: uv sync --frozen --group extras
+
+      - name: The emulator (Emscripten 6.0.10 from emsdk at a fixed commit, as fm1-base's template does)
+        run: |
+          set -euo pipefail
+          git clone -q https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          git -C "$RUNNER_TEMP/emsdk" checkout -q a2b92777574c2feda07994cd4f1079a3dfc151f8   # emsdk 6.0.10
+          "$RUNNER_TEMP/emsdk/emsdk" install 6.0.10
+          "$RUNNER_TEMP/emsdk/emsdk" activate 6.0.10
+          set +u; source "$RUNNER_TEMP/emsdk/emsdk_env.sh"; set -u
+          emcc --version | head -1
+          base/.venv/bin/python base/tools/build.py app --web
+          ls -la app/build/emu
+          # the same firmware as an .rfm1, for RemoteFM1 (a host app): attach it to the release
+          v=$(sed -n 's/^#define APP_VERSION "\(.*\)"/\1/p' app/app.h)
+          base/.venv/bin/python base/tools/build.py app --rfm1 --release "$v"
+          ls -la app/build/*.rfm1
+
+      - name: The site
+        run: |
+          set -euo pipefail
+          mkdir -p _site/play
+          cp -r docs/. _site/
+          cp -r app/build/emu/. _site/play/
+          mkdir -p _site/editor
+          cp -r web/. _site/editor/
+          cat > _site/index.html <<'HTML'
+          <!DOCTYPE html><meta charset="utf-8"><title>MemCard</title>
+          <style>body{font:16px system-ui;background:#15102b;color:#e4efec;max-width:30em;margin:3em auto;padding:0 1em}a{color:#6fd3c9}</style>
+          <h1>MemCard</h1>
+          <p>An ambient jungle machine for the M-VAVE FM-1, by alb:bis.</p>
+          <ul><li><a href="play/">Play it in the browser</a></li><li><a href="editor/">Load your own breaks (USB)</a></li><li><a href="cheatsheet.html">Cheat sheet</a></li><li><a href="https://github.com/alb-bis/memcard">Source on GitHub</a></li></ul>
+          HTML
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rfm1
+          path: app/build/*.rfm1
+          if-no-files-found: error
+
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa   # v3.0.1
+        with:
+          path: _site
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e   # v4
