@@ -1173,15 +1173,25 @@ static const struct help_row { const char *key, *text; } HELP[NHELP][6] = {
      {"SEL", "TRACKER"}, {"SEL+REC", "LOOP BARS"}},
 };
 
+/* how long a screen takes to draw, in tenths of a millisecond (the average of 16, and the longest), for the SYSTEM page */
+static uint32_t glo_dmax, glo_davg, glo_dsum, glo_dn;
+static void tenths(char *t, uint32_t v)
+{
+    uint32_t w = v / 10u; int k = 0;
+    if (w >= 100u) t[k++] = (char)('0' + w / 100u % 10u);
+    if (w >= 10u) t[k++] = (char)('0' + w / 10u % 10u);
+    t[k++] = (char)('0' + w % 10u); t[k++] = '.'; t[k++] = (char)('0' + v % 10u); t[k] = 0;
+}
 static void draw_glo(void)
 {
     static const char *const TITLE[NHELP + 1] = {"BASICS", "THE KEYS", "SHAPE IT", "WITH SEL", "SYSTEM"};
-    static const char *const L[4] = {"CPU NOW %", "CPU PEAK %", "DROPOUTS", "VERSION"};
+    static const char *const L[5] = {"CPU NOW %", "CPU PEAK %", "DROPOUTS", "VERSION", "DRAW MS"};
     uint32_t pg = ui.help, now = plat_ms();
-    char v[3][8], n[4] = "1/5";
+    char v[4][20], n[4] = "1/5";
     num(v[0], (int32_t)plat_cpu_pct());
     num(v[1], (int32_t)ui.cpu_peak);
     num(v[2], (int32_t)plat_xruns());
+    tenths(v[3], glo_davg); { char m[8]; tenths(m, glo_dmax); int k = 0; while (v[3][k]) k++; v[3][k++] = ' '; v[3][k++] = '('; for (int j = 0; m[j]; j++) v[3][k++] = m[j]; v[3][k++] = ')'; v[3][k] = 0; }
     n[0] = (char)('1' + pg); n[2] = (char)('1' + NHELP);
     for (int band = 0; band < 2; band++) {
         int32_t o = -120 * band;
@@ -1199,8 +1209,8 @@ static void draw_glo(void)
                 cv_rect(14, y + 13, 78, 1, RGB(30, 24, 70));
                 center(14, y, 78, &FONT_XS, HELP[pg][i].key, INK);
                 ps_text(102, y, &FONT_XS, HELP[pg][i].text, INK);
-            } else if (i < 4) {
-                const char *val = i < 3 ? v[i] : APP_VERSION;
+            } else if (i < 5) {
+                const char *val = i < 3 ? v[i] : i == 3 ? APP_VERSION : v[3];
                 ps_text(16, y + i * 6, &FONT_S, L[i], SOFT);
                 ps_text(224 - ps_w(&FONT_S, val), y + i * 6, &FONT_S, val, i == 1 ? INK : HI);
             }
@@ -1342,7 +1352,13 @@ void app_frame(void)
     if (cpu > ui.cpu_next) ui.cpu_next = cpu;
     if (cpu > ui.cpu_peak) ui.cpu_peak = cpu;
     if (now - ui.peak_at >= 2000u) { ui.peak_at = now; ui.cpu_peak = ui.cpu_next; ui.cpu_next = 0; }
-    if (now - ui.last_draw >= 33u) { ui.last_draw = now; draw(); }
+    if (now - ui.last_draw >= 33u) {
+        ui.last_draw = now;
+        uint32_t t0 = plat_ticks24(); draw();
+        uint32_t us10 = (plat_ticks24() - t0) / (PLAT_TICKS_PER_US * 100u);
+        if (us10 > glo_dmax) glo_dmax = us10;
+        glo_dsum += us10; if (++glo_dn >= 16u) { glo_davg = glo_dsum / glo_dn; glo_dsum = glo_dn = 0; }
+    }
 }
 
 /* ---- files for the computer: the 6 slots (fm1-base's companion protocol) ---- */

@@ -13,6 +13,7 @@ static volatile uint32_t fx_mask[NT];
 static volatile uint8_t fx_am[NT][NAM] = {{0, 50, 0, 0}, {0, 50, 0, 0}, {0, 0, 0, 0}, {0, 50, 0, 0}};   /* reverb 50 = the normal send */
 static float fxg[NT][NFX];                  /* each effect fades in and out (no clicks) */
 static float fx_rv[NT] = {1.0f, 1.0f, 0.0f, 1.0f}, fx_dl[NT], fx_dr[NT];
+static float fx_act[NT];                         /* what fx_process needs to know to stand aside */
 
 #define CH_N 1024                           /* chorus and vibrato */
 #define FL_N 256                            /* flanger */
@@ -40,19 +41,23 @@ static void wrap1(float *p, float d) { *p += d; if (*p >= 1.0f) *p -= 1.0f; }
 static void fx_ramp(void)
 {
     static uint32_t n;
-    if (n++ & 7u) return;                    /* every 8 samples is enough */
+    if (n++ & 31u) return;                   /* every 32 samples is enough (the coefficients below are four times those of every 8) */
     for (int i = 0; i < NT; i++) {
         uint32_t m = fx_mask[i];
         for (int e = 0; e < NFX; e++)
-            fxg[i][e] = flush(fxg[i][e] + ((float)(m >> e & 1u) - fxg[i][e]) * 0.024f);
+            fxg[i][e] = flush(fxg[i][e] + ((float)(m >> e & 1u) - fxg[i][e]) * 0.092f);
         float rv = (float)fx_am[i][AM_REVERB] * 0.02f, dl = (float)fx_am[i][AM_DELAY] * 0.007f;
         float dr = (float)fx_am[i][AM_DRIVE] * 0.01f;
         rv += (3.0f - rv) * fxg[i][FX_REVERB];
         if (dl < 0.7f * fxg[i][FX_DELAY]) dl = 0.7f * fxg[i][FX_DELAY];
         if (dr < 0.7f * fxg[i][FX_DRIVE]) dr = 0.7f * fxg[i][FX_DRIVE];
-        fx_rv[i] += (rv - fx_rv[i]) * 0.016f;
-        fx_dl[i] = flush(fx_dl[i] + (dl - fx_dl[i]) * 0.024f);
-        fx_dr[i] = flush(fx_dr[i] + (dr - fx_dr[i]) * 0.024f);
+        fx_rv[i] += (rv - fx_rv[i]) * 0.063f;
+        fx_dl[i] = flush(fx_dl[i] + (dl - fx_dl[i]) * 0.092f);
+        fx_dr[i] = flush(fx_dr[i] + (dr - fx_dr[i]) * 0.092f);
+        float act = fx_dr[i];
+        for (int e = 0; e < NFX; e++)
+            if (e != FX_REVERB && e != FX_DELAY && e != FX_FREEZE) act += fxg[i][e];
+        fx_act[i] = act;
     }
 }
 
@@ -73,15 +78,17 @@ static float rb_read(int i, float back)      /* "back" 22050 Hz samples ago, fro
 }
 
 /* one stereo sample of target i; t16 = position in sixteenths (0..16, with fraction), spb = samples per sixteenth */
-static void fx_process(int i, float *l, float *r, float t16, float spb)
+static void fx_process_full(int i, float *l, float *r, float t16, float spb)
 {
     float *g = fxg[i], x[2], y, mono = 0.5f * (*l + *r);
     fxs_t *s = &fxs[i];
     int roll = g[FX_ROLL8] > 0.5f || g[FX_ROLL16] > 0.5f || g[FX_REVERSE] > 0.5f;
 
     /* always record, so that rolls and the rest already have sound behind them */
-    fx_ch[i][s->chw] = (int16_t)(clamp((int32_t)(mono * 16000.0f), -32767, 32767));
-    s->chw = (s->chw + 1) & (CH_N - 1);
+    if (g[FX_VIBRATO] > 0.001f || fx_act[i] > 0.001f || fx_am[i][AM_CHORUS] || g[FX_CHORUS] > 0.001f) {          /* the short history only when something reads it */
+        fx_ch[i][s->chw] = (int16_t)(clamp((int32_t)(mono * 16000.0f), -32767, 32767));
+        s->chw = (s->chw + 1) & (CH_N - 1);
+    }
     if (!roll) {
         if (s->half ^= 1) s->keep = mono;
         else {
@@ -90,9 +97,7 @@ static void fx_process(int i, float *l, float *r, float t16, float spb)
         }
     }
 
-    float active = fx_dr[i];
-    for (int e = 0; e < NFX; e++)
-        if (e != FX_REVERB && e != FX_DELAY && e != FX_FREEZE) active += g[e];
+    float active = fx_act[i];
     float chorus = (float)fx_am[i][AM_CHORUS] * 0.01f;
     chorus += (1.0f - chorus) * g[FX_CHORUS];
     if (active + chorus < 0.001f) {
@@ -208,4 +213,20 @@ static void fx_process(int i, float *l, float *r, float t16, float spb)
         }
     }
     *l = x[0]; *r = x[1];
+}
+
+/* the common case, a track with nothing on it, costs only the half-rate record that rolls and the rest read later */
+static void fx_process(int i, float *l, float *r, float t16, float spb)
+{
+    float *g = fxg[i];
+    float chorus = (float)fx_am[i][AM_CHORUS] * 0.01f;
+    chorus += (1.0f - chorus) * g[FX_CHORUS];
+    if (fx_act[i] + chorus < 0.001f && g[FX_VIBRATO] <= 0.001f && !(g[FX_ROLL8] > 0.5f || g[FX_ROLL16] > 0.5f || g[FX_REVERSE] > 0.5f)) {
+        fxs_t *s = &fxs[i]; float mono = 0.5f * (*l + *r);
+        if (s->half ^= 1) s->keep = mono;
+        else { fx_rb[i][s->rbw] = (int16_t)(clamp((int32_t)((mono + s->keep) * 8000.0f), -32767, 32767)); s->rbw = (s->rbw + 1) & (RB_N - 1); }
+        s->lag = 0.0f; s->vel = 1.0f; s->pos = 0;
+        return;
+    }
+    fx_process_full(i, l, r, t16, spb);
 }

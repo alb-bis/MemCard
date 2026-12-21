@@ -112,12 +112,20 @@ static const uint8_t NEAR_R[][2] = {{0, 3}, {6, 5}, {10, 4}, {17, 6}, {21, 8}, {
     {50, 3}, {55, 2}, {64, 3}, {71, 2}, {76, 4}, {80, 6}, {83, 5}, {88, 7}, {94, 4}, {100, 5}, {106, 3}, {113, 5},
     {119, 4}};
 
-static int skyline(const uint8_t (*r)[2], int x)
+static int skyline_raw(const uint8_t (*r)[2], int x)
 {
     int i = 0;
     while (r[i + 1][0] < x && r[i + 1][0] < PW - 1) i++;
     int h = r[i][1] + (r[i + 1][1] - r[i][1]) * (x - r[i][0]) / (r[i + 1][0] - r[i][0]);
     return h + ((x * 7 + (x >> 2) * 5) % 9 == 0) - ((x * 5 + 3) % 11 == 0);   /* a broken, rocky edge */
+}
+
+static int8_t sky_f[PW], sky_n[PW]; static uint8_t sky_ok;          /* the two ranges never change: worked out once */
+static int skyline(const uint8_t (*r)[2], int x)
+{
+    if (x < 0 || x >= PW) return skyline_raw(r, x);
+    if (!sky_ok) { for (int k = 0; k < PW; k++) { sky_f[k] = (int8_t)skyline_raw(FAR_R, k); sky_n[k] = (int8_t)skyline_raw(NEAR_R, k); } sky_ok = 1; }
+    return r == FAR_R ? sky_f[x] : sky_n[x];
 }
 
 static int mountain(int x)                   /* how high the land stands in this column */
