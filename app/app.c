@@ -446,6 +446,27 @@ static void scene_step(int d)
     else scene_enter(i, 1);
 }
 
+/* SEL + SAVE: a new project. The working state goes back to what the firmware had at power-on (steps, tracker, loop, bass
+ * line, key and pad voices, mix); what is saved on the card stays until SAVE is pressed again, so power-off brings it back. */
+static void new_project(void)
+{
+    app_panic();
+    scenes_init();
+    loop_clear();
+    undo_ok = 0; rec_arm = 0;
+    for (int k = 0; k < 16; k++) kset[k] = (keyset_t){2, 0, KM_LOOP, 0};
+    for (int i = 0; i < NT; i++) st.djf[i] = 50;
+    for (uint32_t i = 0; i < NALL; i++) bass_sel[i] = bass_pend[i] = 0;
+    bass_vol = 70; bass_oct = 0;
+    st.slice = -1; st.audition = -1; st.shot = -1; st.keyv = -1; st.arp = 0;
+    st.brk_vol = 80; st.pad_vol = 70; st.color = 70; st.motion = 30;
+    st.bpm = 0.0f; st.space = scene[0].space;
+    acc = 0;
+    scene_enter(1, 1);
+    ui.page = ui.home;
+    app_say("NEW PROJECT", "");
+}
+
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), down = btn & ~ui.btn;
@@ -561,7 +582,8 @@ static void input(void)
         } else
             scene_step(dp);
     }
-    if (down & 1u << B_SAVE) state_save();
+    if ((down & 1u << B_SAVE) && (btn >> B_SEL & 1u)) new_project();
+    else if (down & 1u << B_SAVE) state_save();
     if (down & 1u << B_PLAY) {
         if (st.playing) { app_panic(); if (st.scn_next != st.scn) scene_enter(st.scn_next, 1); }
         else { st.restart = 1; st.playing = 1; }
@@ -1164,7 +1186,7 @@ static void draw_eq(void)
 /* GLO: a short guide, one window a page, and last the figures of the machine */
 static const struct help_row { const char *key, *text; } HELP[NHELP][6] = {
     {{"HOME", "BREAK PAD BASS"}, {"PLAY", "START, STOP"}, {"PRESETS", "PAD, SCENE, BASS"}, {"K1-K4", "VOLUMES, BPM"},
-     {"ALGO", "BREAK VARIATION"}, {"SAVE", "KEEP IT ALL"}},
+     {"ALGO", "BREAK VARIATION"}, {"SAVE", "SEL: NEW PROJECT"}},
     {{"WHITE", "CHORDS / SLICES"}, {"SELECT", "CHORD / FILL"}, {"BLACK", "FX AND VOICES"}, {"ARP+K", "EDIT A SLICE"},
      {"SEQ", "STEPS, X2: ON"}, {"ARP", "HOLD CHORDS"}},
     {{"ENV", "PAD SHAPE"}, {"LFO", "PAD MOVEMENT"}, {"FX", "EFFECTS"}, {"EDIT", "EQUALIZER"},

@@ -1,10 +1,10 @@
 # MemCard
 
-Version **1.0.1** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
+Version **1.0.2** (`APP_VERSION` in `app/app.h`): shown in the intro and on the GLO page.
 
 Firmware for the M-VAVE FM-1: dreamy PS1-style pads and light breaks. Atmospheric and soft.
 
-Status: 1.0.1. It runs in the fm1-base simulator, builds for the FM-1 and has been tried on a real FM-1.
+Status: 1.0.2. It runs in the fm1-base simulator, builds for the FM-1 and has been tried on a real FM-1.
 
 ## Idea
 
@@ -20,7 +20,7 @@ Status: 1.0.1. It runs in the fm1-base simulator, builds for the FM-1 and has be
 | Key lights | BREAK, while playing: the white key of the slice sounding. BASS: the key of the note the bass plays. PAD & KEYS: the keys of the chord sounding (a sequence or a recorded loop), or of the Key's note |
 | PRESETS | BREAK: the break (a menu; while playing it comes in with a fill at the next bar line, at the tempo you have). PAD & KEYS: a pad sound or a Key voice (Felt, Aurora, Halo, Mirage, Lullaby, Grand: single notes, the pads' chords keep their own list), the menu names each "... PAD" or "... KEY" (pads: Cloud, Moss, Lagoon, Breeze, Ocean, Mist, Dune, Cascade, Moon, Meadow, Snow, River, Rain, Lumi: a recorded loop of a whole D-minor cloud, played at its own pitch whatever the chord) |
 | PLAY | Start and stop |
-| REC | Counts one bar in on the gems, then records what you play into a 2-bar loop; again stops. SEL + REC undoes the last take, once more empties the loop. A recorded chord keeps the pad it was played with: choosing another pad later does not change it, and recording with another pad over it adds a layer (two pads a row), both sounding together |
+| REC | Counts one bar in on the gems, then records what you play into a 2-bar loop; again stops. SEL + REC sets its length (2, 4, 8 or 16 bars). SEL + ARP undoes the last take, once more empties the loop. A recorded chord keeps the pad it was played with: choosing another pad later does not change it, and recording with another pad over it adds a layer (two pads a row), both sounding together |
 | ARP | On a pad: HOLD, a chord stays on after its key, also while you go to BREAK; its own key, or ARP again, lets it go. On a Key voice: an arpeggiator on the chord of the note, up and down: once for eighths (ARP 8), twice for sixteenths (ARP 16), three times thirty-seconds (ARP 32), again for off |
 | OCT - / + | Pad octave, -1 to +1 |
 | ALGORITHM | Break variations: 0 = as recorded; higher takes more pieces, from farther away and plays some backwards |
@@ -42,7 +42,7 @@ Status: 1.0.1. It runs in the fm1-base simulator, builds for the FM-1 and has be
 | GLO | A four-page guide and then the CPU figures: GLO turns the page (after the last, closes), HOME leaves |
 | EDIT | EQ: SELECT picks BREAK, PAD, BASS, FX or ALL; K1 low, K2 mid, K3 high (50 = flat) |
 | SEL + K1-K4 | DJ filter of the break, DJ filter of the pads (middle: off, left: low-pass, right: high-pass), colour, motion |
-| SAVE | Keep the chord steps, tracker, bass line, key settings, loop (with each chord's pad or Key), pad or Key voice, ARP and mix over power-off |
+| SAVE | Keep the chord steps, tracker, bass line, key settings, loop (with each chord's pad or Key), pad or Key voice, ARP and mix over power-off. SEL + SAVE starts a new project: steps, tracker, loop, bass line, voices and mix go back to the defaults (what is saved stays until you press SAVE) |
 
 ## Home sky
 
